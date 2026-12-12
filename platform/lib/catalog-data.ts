@@ -1,12 +1,32 @@
 export type CatalogVariant = {
   id: string;
   sku: string;
+  barcode?: string | null;
   size: string;
   color: string;
   colorHex: string;
   priceCents: number;
-  compareAtPriceCents?: number;
+  compareAtPriceCents?: number | null;
+  costCents?: number | null;
+  weightGrams?: number | null;
+  status?: string;
   available: number;
+  onHand?: number;
+  reserved?: number;
+  safetyStock?: number;
+};
+
+export type CatalogMedia = {
+  id: string;
+  variantId?: string | null;
+  color?: string | null;
+  storageKey?: string;
+  url: string;
+  mediaType?: string;
+  altText: string;
+  sortOrder: number;
+  isPrimary: boolean;
+  isAtlasSprite?: boolean;
 };
 
 export type CatalogProduct = {
@@ -16,14 +36,32 @@ export type CatalogProduct = {
   subtitle: string;
   description: string;
   material: string;
-  category: 'Nữ' | 'Nam' | 'Phụ kiện';
+  status?: string;
+  category: string;
+  categorySlug?: string;
+  categoryId?: string | null;
   featured: boolean;
-  rating: number;
+  isNew?: boolean;
+  publishedAt?: string | null;
+  rating: number | null;
   reviewCount: number;
+  isAtlasSprite?: boolean;
   atlasPosition: string;
   atlasImage?: string;
   atlasSize?: string;
   imageAlt: string;
+  media?: CatalogMedia[];
+  careInstructions?: string;
+  fitNotes?: string;
+  modelInfo?: string | null;
+  measurements?: Record<string, string> | null;
+  sizeGuide?: {
+    title?: string;
+    columns?: string[];
+    rows?: string[][];
+  } | null;
+  discontinuedAt?: string | null;
+  discontinuedReason?: string | null;
   variants: CatalogVariant[];
 };
 
@@ -525,4 +563,23 @@ export function formatVnd(value: number) {
     currency: 'VND',
     maximumFractionDigits: 0,
   }).format(value);
+}
+
+export function normalizeAssetUrl(url?: string | null) {
+  if (!url) return url ?? undefined;
+  return url.startsWith('/api/assets/')
+    ? url.replace('/api/assets/', '/api/commerce/assets/')
+    : url;
+}
+
+export function normalizeProduct(product: CatalogProduct): CatalogProduct {
+  const media: CatalogMedia[] | undefined = product.media?.map((m) => ({
+    ...m,
+    url: normalizeAssetUrl(m.url) ?? m.url,
+  }));
+  return {
+    ...product,
+    atlasImage: normalizeAssetUrl(product.atlasImage),
+    media,
+  };
 }

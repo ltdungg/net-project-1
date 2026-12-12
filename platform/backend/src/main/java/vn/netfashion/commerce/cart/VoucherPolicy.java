@@ -7,9 +7,19 @@ public final class VoucherPolicy {
     private VoucherPolicy() {}
 
     public static Totals totals(long subtotal, Evaluation evaluation) {
+        return totals(subtotal, evaluation, FREE_SHIPPING_THRESHOLD, STANDARD_SHIPPING);
+    }
+
+    public static Totals totals(
+        long subtotal,
+        Evaluation evaluation,
+        long freeShippingThresholdCents,
+        long baseShippingFeeCents
+    ) {
         long discount = evaluation != null && evaluation.valid() ? evaluation.savingsCents() : 0;
-        boolean freeShipping = subtotal >= FREE_SHIPPING_THRESHOLD || (evaluation != null && evaluation.valid() && evaluation.freeShipping());
-        long shipping = freeShipping ? 0 : STANDARD_SHIPPING;
+        boolean freeShipping = subtotal >= freeShippingThresholdCents
+            || (evaluation != null && evaluation.valid() && evaluation.freeShipping());
+        long shipping = freeShipping ? 0 : baseShippingFeeCents;
         return new Totals(subtotal, discount, shipping, Math.max(0, subtotal - discount + shipping));
     }
 

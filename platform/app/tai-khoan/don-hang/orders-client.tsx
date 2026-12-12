@@ -19,6 +19,17 @@ type Order = {
   createdAt: number;
 };
 
+const orderLabels: Record<string, string> = {
+  pending_payment: 'Chờ thanh toán',
+  confirmed: 'Đã xác nhận',
+  processing: 'Đang chuẩn bị',
+  ready_to_ship: 'Chờ bàn giao',
+  shipped: 'Đang giao hàng',
+  delivered: 'Đã giao',
+  cancelled: 'Đã hủy',
+  returned: 'Hoàn trả',
+};
+
 export function OrdersClient() {
   const { user, loading: authLoading } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
@@ -71,7 +82,7 @@ export function OrdersClient() {
             </div>
           </div>
           <div className="flex items-center justify-between gap-5 sm:justify-end">
-            <Badge variant="secondary">{order.status}</Badge>
+            <Badge variant="secondary">{orderLabels[order.status] ?? order.status}</Badge>
             <strong>{formatVnd(order.grandTotalCents)}</strong>
             <ArrowRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1" />
           </div>

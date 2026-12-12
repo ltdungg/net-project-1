@@ -87,8 +87,8 @@ export function RegistrationForm() {
         </p>
         {registration.developmentVerificationToken ? (
           <p className="mx-auto mt-4 max-w-md rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-            Môi trường local không gửi email thật, vì vậy nút dưới đây mang sẵn
-            mã xác minh dùng để kiểm thử.
+            Hệ thống đã gửi email hướng dẫn xác minh; trong môi trường local,
+            liên kết dưới đây cũng được đính kèm sẵn mã xác minh để thao tác nhanh.
           </p>
         ) : null}
         <Button

@@ -17,6 +17,7 @@ import tools.jackson.databind.ObjectMapper;
 import vn.netfashion.commerce.account.AccountService;
 import vn.netfashion.commerce.auth.AuthPrincipal;
 import vn.netfashion.commerce.common.ApiException;
+import vn.netfashion.commerce.common.CsvExportHelper;
 import vn.netfashion.commerce.common.Maps;
 
 @Service
@@ -476,6 +477,30 @@ public class AdminCustomerService {
 
     private ApiException validation(AdminCustomerPolicy.Violation violation) {
         return new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, violation.code(), violation.getMessage());
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public byte[] exportCsv(String searchValue, String statusValue, String segmentValue) {
+        Map<String, Object> result = list(searchValue, statusValue, segmentValue, CsvExportHelper.MAX_EXPORT_ROWS, 0);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) result.get("items");
+        List<String> headers = List.of(
+            "ID", "Email", "Họ tên", "Số điện thoại", "Phân khúc", "Trạng thái",
+            "Số đơn", "Đơn đã thu", "Tổng chi tiêu (VND)", "Đơn gần nhất"
+        );
+        List<List<Object>> rows = items.stream().map(c -> List.<Object>of(
+            c.get("id"),
+            c.get("email"),
+            c.get("fullName"),
+            c.get("phone"),
+            c.get("segmentCode"),
+            c.get("status"),
+            c.get("totalOrders"),
+            c.get("paidOrders"),
+            c.get("totalRevenueCents"),
+            c.get("lastOrderAt")
+        )).toList();
+        return CsvExportHelper.buildCsv(headers, rows);
     }
 
     private record CustomerLock(String id, String email, String fullName, String storageStatus) {}

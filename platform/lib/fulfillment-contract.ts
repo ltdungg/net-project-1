@@ -67,6 +67,16 @@ export type FulfillmentDetail = Omit<FulfillmentSummary, 'totalQuantity'> & {
   warehouseId: string | null;
   providerReference: string | null;
   shippingCostCents: number;
+  codAmountCents?: number;
+  parcelNetValueCents?: number;
+  feePayer?: string;
+  redeliveryFeeCents?: number;
+  returnFeeCents?: number;
+  shipmentType?: string;
+  handedOverAt?: number | null;
+  nextRedeliveryAt?: number | null;
+  returnToSenderAt?: number | null;
+  overdueFlaggedAt?: number | null;
   address: {
     recipientName?: string;
     phone?: string;
@@ -86,6 +96,9 @@ export type FulfillmentDetail = Omit<FulfillmentSummary, 'totalQuantity'> & {
     variantName: string;
     imageUrl: string | null;
     quantity: number;
+    deliveredQuantity?: number;
+    returnedQuantity?: number;
+    itemStatus?: string;
     unitPriceCents: number;
     totalCents: number;
     reservationStatus: string | null;

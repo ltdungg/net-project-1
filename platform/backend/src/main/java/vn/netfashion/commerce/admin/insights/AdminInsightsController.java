@@ -42,23 +42,6 @@ public class AdminInsightsController {
         this.model = model;
     }
 
-    @GetMapping("/promotions")
-    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
-    ApiEnvelope<Map<String, Object>> promotions() {
-        return ApiEnvelope.ok(insights.promotions());
-    }
-
-    @PostMapping("/promotions")
-    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
-    ResponseEntity<ApiEnvelope<Map<String, Object>>> createPromotion(
-        @Valid @RequestBody PromotionRequest request,
-        @AuthenticationPrincipal AuthPrincipal actor,
-        @RequestAttribute(name = CorrelationIdFilter.ATTRIBUTE, required = false) String correlationId
-    ) {
-        Map<String, Object> created = insights.createPromotion(request.command(), actor, correlationId);
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiEnvelope.ok(created));
-    }
-
     @GetMapping("/metrics")
     @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
     ApiEnvelope<AdminInsightsService.Metrics> metrics() {
@@ -70,44 +53,6 @@ public class AdminInsightsController {
     ResponseEntity<ApiEnvelope<Map<String, Object>>> ask(@Valid @RequestBody AiRequest request, @AuthenticationPrincipal AuthPrincipal actor) {
         if (model.configured()) limits.check("admin", actor.id(), 12, java.time.Duration.ofMinutes(1));
         return ResponseEntity.ok().header("Cache-Control", "no-store").body(ApiEnvelope.ok(ai.ask(request.prompt())));
-    }
-
-    public record PromotionRequest(
-        @NotBlank @Size(min = 2, max = 120) String name,
-        @Size(max = 500) String description,
-        @NotBlank @Pattern(regexp = "^[A-Za-z0-9_-]{3,40}$") String code,
-        @NotBlank @Pattern(regexp = "^(percentage|fixed|free_shipping)$") String type,
-        @NotNull @Min(0) @Max(1_000_000_000L) Long value,
-        @NotNull @Min(0) @Max(1_000_000_000L) Long minSubtotalCents,
-        @Min(0) @Max(1_000_000_000L) Long maxDiscountCents,
-        @Min(1) @Max(10_000_000) Integer usageLimit,
-        @NotNull @Positive Long startsAt,
-        @NotNull @Positive Long endsAt
-    ) {
-        @AssertTrue(message = "Thời gian kết thúc phải sau thời gian bắt đầu.")
-        public boolean isTimeWindowValid() {
-            return startsAt == null || endsAt == null || endsAt > startsAt;
-        }
-
-        @AssertTrue(message = "Khuyến mãi phần trăm phải nằm trong khoảng 0 đến 100.")
-        public boolean isPercentageValueValid() {
-            return type == null || value == null || !"percentage".equals(type) || value <= 100;
-        }
-
-        AdminInsightsService.PromotionCommand command() {
-            return new AdminInsightsService.PromotionCommand(
-                name,
-                description,
-                code,
-                type,
-                value,
-                minSubtotalCents,
-                maxDiscountCents,
-                usageLimit,
-                startsAt,
-                endsAt
-            );
-        }
     }
 
     public record AiRequest(

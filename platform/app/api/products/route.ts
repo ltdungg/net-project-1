@@ -1,30 +1,16 @@
 import { NextRequest } from 'next/server';
 
-import { listCatalogProductsFromDb } from '@/lib/catalog-repository';
-import { ok } from '@/lib/api-response';
+import { fail, ok } from '@/lib/api-response';
+import { searchCatalogProductsResult } from '@/lib/catalog-repository';
 
 export async function GET(request: NextRequest) {
-  const catalogProducts = await listCatalogProductsFromDb();
-  const search = request.nextUrl.searchParams.get('q')?.trim().toLowerCase();
-  const category = request.nextUrl.searchParams
-    .get('category')
-    ?.trim()
-    .toLowerCase();
-  const featured = request.nextUrl.searchParams.get('featured') === 'true';
-
-  const items = catalogProducts.filter((product) => {
-    if (featured && !product.featured) return false;
-    if (category && product.category.toLowerCase() !== category) return false;
-    if (
-      search &&
-      !`${product.name} ${product.subtitle} ${product.material}`
-        .toLowerCase()
-        .includes(search)
-    ) {
-      return false;
-    }
-    return true;
+  const result = await searchCatalogProductsResult({
+    q: request.nextUrl.searchParams.get('q')?.trim() || undefined,
+    category: request.nextUrl.searchParams.get('category')?.trim() || undefined,
+    featured: request.nextUrl.searchParams.get('featured') === 'true',
   });
-
-  return ok({ items, total: items.length });
+  if (!result.ok) {
+    return fail('CATALOG_UNAVAILABLE', result.error, 503);
+  }
+  return ok(result.data);
 }

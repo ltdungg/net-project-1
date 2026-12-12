@@ -7,10 +7,19 @@ import { FavoriteButton } from './favorite-button';
 import { ProductImage } from './product-image';
 
 export function ProductCard({ product }: { product: CatalogProduct }) {
-  const price = product.variants[0]?.priceCents ?? 0;
-  const compareAtPrice = product.variants[0]?.compareAtPriceCents;
-  const availableSizes = product.variants.filter(
-    (variant) => variant.available > 0,
+  const variants = product.variants ?? [];
+  const price = variants.length
+    ? Math.min(...variants.map((v) => v.priceCents))
+    : 0;
+  const saleVariant = variants.find(
+    (v) => v.compareAtPriceCents && v.compareAtPriceCents > v.priceCents,
+  );
+  const compareAtPrice = saleVariant?.compareAtPriceCents ?? null;
+  const availableSizes = new Set(
+    variants.filter((v) => v.available > 0).map((v) => v.size),
+  );
+  const uniqueColors = Array.from(
+    new Map(variants.map((v) => [v.color.toLowerCase(), v])).values(),
   );
 
   return (
@@ -25,13 +34,18 @@ export function ProductCard({ product }: { product: CatalogProduct }) {
             alt={product.imageAlt}
             src={product.atlasImage}
             backgroundSize={product.atlasSize}
+            isAtlasSprite={product.isAtlasSprite}
             className="aspect-[4/5] w-full transition-transform duration-500 ease-out group-hover:scale-[1.025]"
           />
         </Link>
         <div className="absolute left-3 top-3 flex flex-wrap gap-1.5">
-          {compareAtPrice ? (
+          {saleVariant && compareAtPrice ? (
             <span className="rounded-full bg-accent px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-accent-foreground">
-              -{Math.round((1 - price / compareAtPrice) * 100)}%
+              -{Math.round((1 - saleVariant.priceCents / compareAtPrice) * 100)}%
+            </span>
+          ) : product.isNew ? (
+            <span className="rounded-full bg-primary px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
+              Mới
             </span>
           ) : product.featured ? (
             <span className="rounded-full bg-primary px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
@@ -65,14 +79,21 @@ export function ProductCard({ product }: { product: CatalogProduct }) {
               {product.subtitle}
             </p>
           </div>
-          <span className="flex shrink-0 items-center gap-1 text-xs font-semibold">
-            <Star className="size-3 fill-accent text-accent" /> {product.rating}
-          </span>
+          {product.reviewCount > 0 && product.rating != null ? (
+            <span className="flex shrink-0 items-center gap-1 text-xs font-semibold">
+              <Star className="size-3 fill-accent text-accent" />{' '}
+              {product.rating}
+            </span>
+          ) : (
+            <span className="shrink-0 text-[11px] text-muted-foreground">
+              Chưa có ĐG
+            </span>
+          )}
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
           <div className="flex items-center gap-2">
             <span className="font-semibold">{formatVnd(price)}</span>
-            {compareAtPrice ? (
+            {saleVariant && compareAtPrice ? (
               <span className="text-xs text-muted-foreground line-through">
                 {formatVnd(compareAtPrice)}
               </span>
@@ -82,12 +103,18 @@ export function ProductCard({ product }: { product: CatalogProduct }) {
             className="flex items-center gap-1.5"
             aria-label="Màu và kích thước"
           >
-            <span
-              className="size-3.5 rounded-full border border-black/10"
-              style={{ backgroundColor: product.variants[0]?.colorHex }}
-            />
+            <div className="flex -space-x-1">
+              {uniqueColors.slice(0, 3).map((v) => (
+                <span
+                  key={v.id}
+                  title={v.color}
+                  className="size-3.5 rounded-full border border-black/15"
+                  style={{ backgroundColor: v.colorHex }}
+                />
+              ))}
+            </div>
             <span className="text-[11px] text-muted-foreground">
-              {availableSizes.length} size
+              {availableSizes.size} size
             </span>
           </div>
         </div>

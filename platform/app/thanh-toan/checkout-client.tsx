@@ -93,6 +93,19 @@ export function CheckoutClient() {
   >('cod');
   const [mockEnabled, setMockEnabled] = useState(false);
   const [sepayEnabled, setSepayEnabled] = useState(false);
+  const [quote, setQuote] = useState<{
+    serviceable: boolean;
+    codSupported: boolean;
+    zoneCode: string;
+    zoneName: string;
+    baseFeeCents: number;
+    remoteSurchargeCents: number;
+    freeShippingApplied: boolean;
+    shippingFeeCents: number;
+    etaMinDays: number;
+    etaMaxDays: number;
+    message: string;
+  } | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'success' | 'error'>(
     'idle',
   );
@@ -197,6 +210,36 @@ export function CheckoutClient() {
     }));
   }
 
+  useEffect(() => {
+    if (!cart || !contact.province.trim()) return;
+    const controller = new AbortController();
+    commerceRaw('/cart/shipping-quote', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        province: contact.province,
+        district: contact.district,
+        subtotalCents: cart.subtotalCents,
+        voucherCode: cart.voucher?.valid ? cart.voucher.code : undefined,
+        serviceType: 'standard',
+      }),
+    })
+      .then(async (res) => {
+        const json = (await res.json()) as { data?: typeof quote };
+        if (!controller.signal.aborted && res.ok && json.data) {
+          setQuote(json.data);
+          if (!json.data.codSupported) {
+            setPaymentMethod((prev) =>
+              prev === 'cod' ? (sepayEnabled ? 'sepay' : mockEnabled ? 'online' : 'cod') : prev,
+            );
+          }
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [cart, contact.district, contact.province, mockEnabled, sepayEnabled]);
+
   function updateContact(field: keyof CheckoutContact, value: string) {
     setContact((current) => ({ ...current, [field]: value }));
   }
@@ -262,6 +305,7 @@ export function CheckoutClient() {
       }
       setOrder(payload.data);
       setState('success');
+      window.dispatchEvent(new Event('net:cart-changed'));
     } catch (error) {
       setState('error');
       setMessage(
@@ -296,7 +340,13 @@ export function CheckoutClient() {
       </div>
     );
 
-  const shipping = cart?.shippingCents ?? 0;
+  const shipping = quote ? quote.shippingFeeCents : (cart?.shippingCents ?? 0);
+  const effectiveGrandTotal = Math.max(
+    0,
+    (cart?.subtotalCents ?? 0) - (cart?.discountCents ?? 0) + shipping,
+  );
+  const unserviceable = quote !== null && !quote.serviceable;
+  const codDisabled = quote !== null && !quote.codSupported;
   return (
     <form onSubmit={submit} className="grid gap-8 lg:grid-cols-[1fr_390px]">
       <div className="space-y-5">
@@ -467,11 +517,18 @@ export function CheckoutClient() {
               </span>
               <Truck className="size-5 text-accent" />
               <span className="mt-3 block font-semibold">
-                Giao hàng tiêu chuẩn
+                {quote ? quote.zoneName : 'Giao hàng tiêu chuẩn'}
               </span>
               <span className="mt-1 block text-xs text-muted-foreground">
-                2–5 ngày · {shipping ? formatVnd(shipping) : 'Miễn phí'}
+                {quote
+                  ? `${quote.etaMinDays}–${quote.etaMaxDays} ngày · ${shipping ? formatVnd(shipping) : 'Miễn phí'}`
+                  : `2–5 ngày · ${shipping ? formatVnd(shipping) : 'Miễn phí'}`}
               </span>
+              {quote?.message ? (
+                <span className="mt-1.5 block text-[11px] text-muted-foreground">
+                  {quote.message}
+                </span>
+              ) : null}
             </label>
             <div className="relative rounded-xl border border-dashed border-border p-4 opacity-60">
               <span className="absolute right-3 top-3 rounded-full bg-secondary px-2 py-1 text-[9px] font-semibold uppercase">
@@ -531,13 +588,13 @@ export function CheckoutClient() {
             ].map(([value, Icon, title, copy]) => (
               <label
                 key={String(value)}
-                className={`relative cursor-pointer rounded-xl border p-4 ${value === 'online' && !mockEnabled ? 'cursor-not-allowed opacity-50' : ''} ${paymentMethod === value ? 'border-primary bg-secondary/70' : 'border-border'}`}
+                className={`relative cursor-pointer rounded-xl border p-4 ${(value === 'online' && !mockEnabled) || (value === 'cod' && codDisabled) ? 'cursor-not-allowed opacity-50' : ''} ${paymentMethod === value ? 'border-primary bg-secondary/70' : 'border-border'}`}
               >
                 <input
                   type="radio"
                   name="paymentMethod"
                   value={String(value)}
-                  disabled={value === 'online' && !mockEnabled}
+                  disabled={(value === 'online' && !mockEnabled) || (value === 'cod' && codDisabled)}
                   className="sr-only"
                   checked={paymentMethod === value}
                   onChange={() =>
@@ -552,7 +609,9 @@ export function CheckoutClient() {
                 <Icon className="mb-3 size-5 text-accent" />
                 <span className="font-semibold">{String(title)}</span>
                 <span className="mt-1 block text-xs text-muted-foreground">
-                  {String(copy)}
+                  {value === 'cod' && codDisabled
+                    ? 'Khu vực nhận hàng hiện chưa hỗ trợ thu hộ COD'
+                    : String(copy)}
                 </span>
               </label>
             ))}
@@ -619,13 +678,18 @@ export function CheckoutClient() {
             <p className="mt-1">{cart.voucher.message}</p>
           </div>
         ) : null}
+        {unserviceable ? (
+          <div role="alert" className="mt-4 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+            {quote?.message}
+          </div>
+        ) : null}
         <div className="flex justify-between py-5 text-lg font-semibold">
           <span>Tổng cộng</span>
-          <span>{formatVnd(cart?.grandTotalCents ?? 0)}</span>
+          <span>{formatVnd(effectiveGrandTotal)}</span>
         </div>
         <Button
           type="submit"
-          disabled={!cart?.items.length || state === 'loading'}
+          disabled={!cart?.items.length || state === 'loading' || unserviceable}
           className="h-12 w-full rounded-full text-base"
         >
           {state === 'loading' ? (

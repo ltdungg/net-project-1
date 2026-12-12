@@ -75,15 +75,28 @@ export async function getBackofficePromotions() {
   const result = await commerceServerRequest<{
     items: {
       id: string;
+      couponId: string | null;
       name: string;
+      description: string | null;
       type: string;
       value: number;
+      minSubtotalCents: number;
+      maxDiscountCents: number | null;
       usageCount: number;
       usageLimit: number | null;
+      usageLimitPerCustomer: number;
       startsAt: number;
       endsAt: number;
+      endedEarlyAt: number | null;
+      endedReason: string | null;
       status: string;
+      couponStatus: string;
       code: string;
+      reservedCount: number;
+      committedCount: number;
+      releasedCount: number;
+      totalDiscountCents: number;
+      totalShippingDiscountCents: number;
     }[];
   }>('/admin/promotions');
   const now = Date.now();
@@ -103,7 +116,7 @@ export async function getBackofficePromotions() {
         : promotion.startsAt > now
           ? 'scheduled'
           : promotion.endsAt < now
-            ? 'archived'
+            ? 'expired'
             : 'active',
   }));
 }

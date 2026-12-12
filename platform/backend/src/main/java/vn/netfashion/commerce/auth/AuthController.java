@@ -112,6 +112,7 @@ public class AuthController {
         authService.logout(cookie(request, "net_refresh_token"));
         clear(response, "net_access_token", "/");
         clear(response, "net_refresh_token", "/api/auth");
+        clearCartCookie(response);
         return ApiEnvelope.ok(Map.of("loggedOut", true));
     }
 
@@ -188,16 +189,38 @@ public class AuthController {
         return ip + '|' + (email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT));
     }
 
+    private void clearCartCookie(HttpServletResponse response) {
+        boolean secure = !"local".equalsIgnoreCase(properties.environment());
+        response.addHeader(
+            HttpHeaders.SET_COOKIE,
+            ResponseCookie.from("net_cart", "")
+                .httpOnly(true)
+                .secure(secure)
+                .sameSite("Lax")
+                .path("/")
+                .maxAge(Duration.ZERO)
+                .build()
+                .toString()
+        );
+    }
+
     private UserView userView(AuthPrincipal principal) {
         return principal == null ? null : new UserView(
             principal.id(),
             principal.email(),
             principal.fullName(),
-            principal.roles()
+            principal.roles(),
+            principal.permissions()
         );
     }
 
-    public record UserView(String id, String email, String fullName, java.util.Set<String> roles) {}
+    public record UserView(
+        String id,
+        String email,
+        String fullName,
+        java.util.Set<String> roles,
+        java.util.Set<String> permissions
+    ) {}
 
     public record EmailRequest(@Email @NotBlank String email) {}
 

@@ -55,6 +55,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     setUser(current);
     try {
+      await commerceRequest('/cart/merge', { method: 'POST' }).catch(() => null);
+      window.dispatchEvent(new Event('net:cart-changed'));
       await mergeGuestFavorites();
       setFavoriteIds(await loadServerFavorites());
     } catch {

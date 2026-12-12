@@ -32,6 +32,14 @@ export function ProductForm({
     setLoading(true);
     setMessage('');
     const data = new FormData(event.currentTarget);
+    const priceCents = Number(data.get('priceCents'));
+    const compareRaw = data.get('compareAtPriceCents');
+    const compareAtPriceCents = compareRaw ? Number(compareRaw) : undefined;
+    if (compareAtPriceCents !== undefined && compareAtPriceCents < priceCents) {
+      setMessage('Giá so sánh phải lớn hơn hoặc bằng giá bán.');
+      setLoading(false);
+      return;
+    }
     const response = await commerceRaw('/admin/products', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -41,6 +49,8 @@ export function ProductForm({
         subtitle: data.get('subtitle'),
         description: data.get('description'),
         material: data.get('material'),
+        careInstructions: data.get('careInstructions') || undefined,
+        fitNotes: data.get('fitNotes') || undefined,
         status: data.get('status'),
         featured,
         categoryId: data.get('categoryId'),
@@ -49,10 +59,8 @@ export function ProductForm({
           size: data.get('size'),
           color: data.get('color'),
           colorHex: data.get('colorHex'),
-          priceCents: Number(data.get('priceCents')),
-          compareAtPriceCents: data.get('compareAtPriceCents')
-            ? Number(data.get('compareAtPriceCents'))
-            : undefined,
+          priceCents,
+          compareAtPriceCents,
           warehouseId: data.get('warehouseId'),
           openingStock: Number(data.get('openingStock')),
           safetyStock: Number(data.get('safetyStock')),
@@ -114,7 +122,7 @@ export function ProductForm({
         return;
       }
     }
-    router.push('/admin/san-pham');
+    router.push(payload.data?.id ? `/admin/san-pham/${payload.data.id}` : '/admin/san-pham');
     router.refresh();
   }
   return (
@@ -153,6 +161,16 @@ export function ProductForm({
           <div>
             <Label htmlFor="material">Chất liệu</Label>
             <Input id="material" name="material" className="mt-2" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="careInstructions">Hướng dẫn bảo quản</Label>
+              <Input id="careInstructions" name="careInstructions" className="mt-2" placeholder="Giặt nhẹ dưới 30°C…" />
+            </div>
+            <div>
+              <Label htmlFor="fitNotes">Ghi chú phom dáng</Label>
+              <Input id="fitNotes" name="fitNotes" className="mt-2" placeholder="Phom vừa, chọn đúng size…" />
+            </div>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>

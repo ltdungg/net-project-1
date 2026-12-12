@@ -4,11 +4,20 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -16,7 +25,9 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.netfashion.commerce.account.AccountService;
 import vn.netfashion.commerce.auth.AuthPrincipal;
 import vn.netfashion.commerce.common.ApiException;
+import vn.netfashion.commerce.common.CsvExportHelper;
 import vn.netfashion.commerce.common.Maps;
+import vn.netfashion.commerce.promotion.PromotionService;
 
 @Service
 public class AdminOrderService {
@@ -25,39 +36,184 @@ public class AdminOrderService {
     private final JdbcClient jdbc;
     private final AccountService accounts;
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<PromotionService> promotionProvider;
+    private final ObjectProvider<CacheManager> cacheManagerProvider;
 
     public AdminOrderService(JdbcClient jdbc, AccountService accounts, ObjectMapper objectMapper) {
+        this(jdbc, accounts, objectMapper, null, null);
+    }
+
+    @Autowired
+    public AdminOrderService(
+        JdbcClient jdbc,
+        AccountService accounts,
+        ObjectMapper objectMapper,
+        ObjectProvider<PromotionService> promotionProvider,
+        ObjectProvider<CacheManager> cacheManagerProvider
+    ) {
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.objectMapper = objectMapper;
+        this.promotionProvider = promotionProvider;
+        this.cacheManagerProvider = cacheManagerProvider;
     }
 
     public Map<String, Object> list(String statusValue, int requestedLimit, int requestedOffset) {
+        return list(null, statusValue, null, null, null, requestedLimit, requestedOffset);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> list(
+        String searchValue,
+        String statusValue,
+        String paymentStatusValue,
+        String fromDate,
+        String toDate,
+        int requestedLimit,
+        int requestedOffset
+    ) {
         String status = normalizeStatusFilter(statusValue);
-        int limit = Math.max(1, Math.min(requestedLimit, 100));
+        String paymentStatus = paymentStatusValue == null || paymentStatusValue.isBlank()
+            ? null
+            : paymentStatusValue.trim().toLowerCase(Locale.ROOT);
+        String search = searchValue == null || searchValue.isBlank() ? null : searchValue.trim();
+        Timestamp fromTs = parseStartOfDay(fromDate);
+        Timestamp toTs = parseEndExclusive(toDate);
+
+        int limit = Math.max(1, Math.min(requestedLimit, CsvExportHelper.MAX_EXPORT_ROWS));
         int offset = Math.max(0, requestedOffset);
-        List<Map<String, Object>> items;
-        long total;
+        String pattern = search == null ? "" : "%" + search.toLowerCase(Locale.ROOT) + "%";
 
-        if (status == null) {
-            items = jdbc.sql("""
-                select id,order_number,email,phone,status,payment_status,fulfillment_status,
-                  grand_total_cents,placed_at,created_at
-                from customer_orders order by created_at desc limit :limit offset :offset
-                """).params(Map.of("limit", limit, "offset", offset)).query(this::orderSummary).list();
-            total = jdbc.sql("select count(*) from customer_orders").query(Long.class).single();
-        } else {
-            items = jdbc.sql("""
-                select id,order_number,email,phone,status,payment_status,fulfillment_status,
-                  grand_total_cents,placed_at,created_at
-                from customer_orders where status=:status
-                order by created_at desc limit :limit offset :offset
-                """).params(Map.of("status", status, "limit", limit, "offset", offset)).query(this::orderSummary).list();
-            total = jdbc.sql("select count(*) from customer_orders where status=:status")
-                .param("status", status).query(Long.class).single();
+        Map<String, Object> params = Maps.of(
+            "hasStatus", status != null,
+            "status", status == null ? "" : status,
+            "hasPaymentStatus", paymentStatus != null,
+            "paymentStatus", paymentStatus == null ? "" : paymentStatus,
+            "hasSearch", search != null,
+            "search", pattern,
+            "hasFrom", fromTs != null,
+            "fromTs", fromTs == null ? Timestamp.from(Instant.EPOCH) : fromTs,
+            "hasTo", toTs != null,
+            "toTs", toTs == null ? Timestamp.from(Instant.now().plusSeconds(365L * 86400)) : toTs,
+            "limit", limit,
+            "offset", offset
+        );
+
+        String whereClause = """
+            where (:hasStatus=false or o.status=:status)
+              and (:hasPaymentStatus=false or o.payment_status=:paymentStatus)
+              and (:hasFrom=false or o.created_at>=:fromTs)
+              and (:hasTo=false or o.created_at<:toTs)
+              and (:hasSearch=false
+                or lower(o.order_number) like :search
+                or lower(o.email) like :search
+                or o.phone like :search
+                or lower(coalesce(o.shipping_address_json->>'recipientName','')) like :search)
+            """;
+
+        List<Map<String, Object>> items = jdbc.sql("""
+            select o.id,o.order_number,o.email,o.phone,o.status,o.payment_status,o.fulfillment_status,
+              o.subtotal_cents,o.discount_total_cents,o.shipping_total_cents,o.grand_total_cents,
+              coalesce(o.shipping_address_json->>'recipientName', o.email) recipient_name,
+              o.placed_at,o.created_at
+            from customer_orders o
+            """ + whereClause + """
+            order by o.created_at desc, o.id desc
+            limit :limit offset :offset
+            """).params(params).query((rs, rowNum) -> Maps.of(
+                "id", rs.getString("id"),
+                "orderNumber", rs.getString("order_number"),
+                "recipientName", rs.getString("recipient_name"),
+                "email", rs.getString("email"),
+                "phone", rs.getString("phone"),
+                "status", rs.getString("status"),
+                "paymentStatus", rs.getString("payment_status"),
+                "fulfillmentStatus", rs.getString("fulfillment_status"),
+                "subtotalCents", rs.getLong("subtotal_cents"),
+                "discountTotalCents", rs.getLong("discount_total_cents"),
+                "shippingTotalCents", rs.getLong("shipping_total_cents"),
+                "grandTotalCents", rs.getLong("grand_total_cents"),
+                "placedAt", epoch(rs, "placed_at"),
+                "createdAt", epoch(rs, "created_at")
+            )).list();
+
+        Map<String, Object> totalsAgg = jdbc.sql("""
+            select count(*) cnt, coalesce(sum(o.grand_total_cents),0) sum_grand
+            from customer_orders o
+            """ + whereClause).params(params).query((rs, rowNum) -> Maps.of(
+                "total", rs.getLong("cnt"),
+                "filteredGrandTotalCents", rs.getLong("sum_grand")
+            )).single();
+
+        Map<String, Object> summaryCounts = jdbc.sql("""
+            select count(*) total_all,
+              count(*) filter(where status in ('confirmed','processing','ready_to_ship')) processing_count,
+              count(*) filter(where status='shipped') shipped_count,
+              count(*) filter(where status='delivered') delivered_count,
+              count(*) filter(where status in ('pending_payment','returned','cancelled')) attention_count
+            from customer_orders
+            """).query((rs, rowNum) -> Maps.of(
+                "all", rs.getLong("total_all"),
+                "processing", rs.getLong("processing_count"),
+                "shipped", rs.getLong("shipped_count"),
+                "delivered", rs.getLong("delivered_count"),
+                "attention", rs.getLong("attention_count")
+            )).single();
+
+        long total = (Long) totalsAgg.get("total");
+        return Maps.of(
+            "items", items,
+            "total", total,
+            "filteredGrandTotalCents", totalsAgg.get("filteredGrandTotalCents"),
+            "summaryCounts", summaryCounts,
+            "limit", limit,
+            "offset", offset,
+            "hasMore", (long) offset + items.size() < total
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportCsv(String search, String status, String paymentStatus, String from, String to) {
+        Map<String, Object> page = list(search, status, paymentStatus, from, to, CsvExportHelper.MAX_EXPORT_ROWS, 0);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) page.get("items");
+        List<String> headers = List.of(
+            "Mã đơn", "Khách nhận", "Email", "SĐT", "Trạng thái đơn", "Thanh toán", "Giao nhận",
+            "Tạm tính (VND)", "Giảm giá (VND)", "Phí giao (VND)", "Tổng đơn (VND)", "Ngày tạo (ms)"
+        );
+        List<List<Object>> rows = items.stream().map(o -> List.<Object>of(
+            o.get("orderNumber"),
+            o.get("recipientName"),
+            o.get("email"),
+            o.get("phone"),
+            o.get("status"),
+            o.get("paymentStatus"),
+            o.get("fulfillmentStatus"),
+            o.get("subtotalCents"),
+            o.get("discountTotalCents"),
+            o.get("shippingTotalCents"),
+            o.get("grandTotalCents"),
+            o.get("createdAt")
+        )).toList();
+        return CsvExportHelper.buildCsv(headers, rows);
+    }
+
+    private static Timestamp parseStartOfDay(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return Timestamp.from(LocalDate.parse(raw.trim()).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant());
+        } catch (Exception e) {
+            return null;
         }
+    }
 
-        return Maps.of("items", items, "total", total, "limit", limit, "offset", offset);
+    private static Timestamp parseEndExclusive(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return Timestamp.from(LocalDate.parse(raw.trim()).plusDays(1).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public Map<String, Object> detail(String orderId) {
@@ -79,6 +235,79 @@ public class AdminOrderService {
         order.put("reservations", reservations(orderId));
         order.put("payments", payments(orderId));
         order.put("fulfillments", fulfillments(orderId));
+        order.put("cancelRequests", jdbc.sql("""
+            select cr.id,cr.requester_email,cr.reason,cr.status,cr.decision_note,u.full_name decided_by_name,
+              extract(epoch from cr.decided_at)*1000 decided_ms,
+              extract(epoch from cr.created_at)*1000 created_ms
+            from order_cancel_requests cr left join users u on u.id=cr.decided_by
+            where cr.order_id=:id order by cr.created_at desc
+            """).param("id", orderId).query((rs, rowNum) -> Maps.of(
+                "id", rs.getString("id"),
+                "requesterEmail", rs.getString("requester_email"),
+                "reason", rs.getString("reason"),
+                "status", rs.getString("status"),
+                "decisionNote", rs.getString("decision_note"),
+                "decidedByName", rs.getString("decided_by_name"),
+                "decidedAt", rs.getBigDecimal("decided_ms") == null ? null : rs.getBigDecimal("decided_ms").longValue(),
+                "createdAt", rs.getBigDecimal("created_ms") == null ? null : rs.getBigDecimal("created_ms").longValue()
+            )).list());
+        order.put("returns", jdbc.sql("""
+            select id,rma_number,type,reason,status,fee_payer,return_shipping_fee_cents,refund_amount_cents,
+              inspection_outcome,refund_id,exchange_fulfillment_id,
+              extract(epoch from created_at)*1000 created_ms
+            from return_requests where order_id=:id order by created_at desc
+            """).param("id", orderId).query((rs, rowNum) -> Maps.of(
+                "id", rs.getString("id"),
+                "rmaNumber", rs.getString("rma_number"),
+                "type", rs.getString("type"),
+                "reason", rs.getString("reason"),
+                "status", rs.getString("status"),
+                "feePayer", rs.getString("fee_payer"),
+                "returnShippingFeeCents", rs.getLong("return_shipping_fee_cents"),
+                "refundAmountCents", rs.getLong("refund_amount_cents"),
+                "inspectionOutcome", rs.getString("inspection_outcome"),
+                "refundId", rs.getString("refund_id"),
+                "exchangeFulfillmentId", rs.getString("exchange_fulfillment_id"),
+                "createdAt", rs.getBigDecimal("created_ms") == null ? null : rs.getBigDecimal("created_ms").longValue()
+            )).list());
+        order.put("refunds", jdbc.sql("""
+            select id,refund_number,reason,amount_cents,method,status,failure_message,provider_refund_id,
+              extract(epoch from processed_at)*1000 processed_ms,
+              extract(epoch from created_at)*1000 created_ms
+            from refunds where order_id=:id order by created_at desc
+            """).param("id", orderId).query((rs, rowNum) -> Maps.of(
+                "id", rs.getString("id"),
+                "refundNumber", rs.getString("refund_number"),
+                "reason", rs.getString("reason"),
+                "amountCents", rs.getLong("amount_cents"),
+                "method", rs.getString("method"),
+                "status", rs.getString("status"),
+                "failureMessage", rs.getString("failure_message"),
+                "providerRefundId", rs.getString("provider_refund_id"),
+                "processedAt", rs.getBigDecimal("processed_ms") == null ? null : rs.getBigDecimal("processed_ms").longValue(),
+                "createdAt", rs.getBigDecimal("created_ms") == null ? null : rs.getBigDecimal("created_ms").longValue()
+            )).list());
+        order.put("codCollections", jdbc.sql("""
+            select cc.id,cc.fulfillment_id,f.shipment_number,cc.carrier,cc.expected_cod_cents,cc.collected_cod_cents,
+              cc.remitted_cod_cents,cc.carrier_fee_cents,cc.variance_cents,cc.status,
+              extract(epoch from cc.collected_at)*1000 collected_ms,
+              extract(epoch from cc.reconciled_at)*1000 reconciled_ms
+            from cod_collections cc join fulfillments f on f.id=cc.fulfillment_id
+            where cc.order_id=:id order by cc.created_at
+            """).param("id", orderId).query((rs, rowNum) -> Maps.of(
+                "id", rs.getString("id"),
+                "fulfillmentId", rs.getString("fulfillment_id"),
+                "shipmentNumber", rs.getString("shipment_number"),
+                "carrier", rs.getString("carrier"),
+                "expectedCodCents", rs.getLong("expected_cod_cents"),
+                "collectedCodCents", rs.getLong("collected_cod_cents"),
+                "remittedCodCents", rs.getLong("remitted_cod_cents"),
+                "carrierFeeCents", rs.getLong("carrier_fee_cents"),
+                "varianceCents", rs.getLong("variance_cents"),
+                "status", rs.getString("status"),
+                "collectedAt", rs.getBigDecimal("collected_ms") == null ? null : rs.getBigDecimal("collected_ms").longValue(),
+                "reconciledAt", rs.getBigDecimal("reconciled_ms") == null ? null : rs.getBigDecimal("reconciled_ms").longValue()
+            )).list());
         order.put("nextStatuses", AdminOrderStateMachine.nextStatuses(String.valueOf(order.get("status"))));
         return order;
     }
@@ -125,6 +354,9 @@ public class AdminOrderService {
         List<ReservationRow> activeReservations = lockActiveReservations(orderId);
         if ("cancelled".equals(targetStatus)) {
             releaseReservations(order, activeReservations, actor.id(), reason);
+            PromotionService promo = promotionProvider == null ? null : promotionProvider.getIfAvailable();
+            if (promo != null) promo.releaseOrderPromotions(orderId);
+            evictCatalogCache();
         }
 
         synchronizeShipments(shipments, targetStatus, reason, actor.id());
@@ -159,6 +391,13 @@ public class AdminOrderService {
             "paymentStatus", paymentStatus,
             "fulfillmentStatus", fulfillmentStatus
         );
+    }
+
+    private void evictCatalogCache() {
+        CacheManager cm = cacheManagerProvider == null ? null : cacheManagerProvider.getIfAvailable();
+        if (cm == null) return;
+        Cache cache = cm.getCache("catalog");
+        if (cache != null) cache.clear();
     }
 
     private List<ShipmentState> lockShipments(String orderId) {

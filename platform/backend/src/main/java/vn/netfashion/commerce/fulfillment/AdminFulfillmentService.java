@@ -4,12 +4,16 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -19,12 +23,15 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import vn.netfashion.commerce.account.AccountService;
 import vn.netfashion.commerce.auth.AuthPrincipal;
+import vn.netfashion.commerce.cod.CodReconciliationService;
 import vn.netfashion.commerce.common.ApiException;
+import vn.netfashion.commerce.common.CsvExportHelper;
 import vn.netfashion.commerce.common.Maps;
+import vn.netfashion.commerce.refund.RefundService;
 
 @Service
 public class AdminFulfillmentService {
-    private static final Set<String> PAYMENT_READY = Set.of("paid", "cod_pending");
+    private static final Set<String> PAYMENT_READY = Set.of("paid", "cod_pending", "cod_collected", "partially_refunded", "refund_pending");
     private static final Set<String> FILTER_STATUSES = Set.of(
         "pending", "processing", "ready_to_ship", "shipped", "delivered", "failed", "returned", "cancelled"
     );
@@ -32,14 +39,28 @@ public class AdminFulfillmentService {
     private final JdbcClient jdbc;
     private final AccountService accounts;
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<CodReconciliationService> codProvider;
+    private final ObjectProvider<RefundService> refundProvider;
 
     public AdminFulfillmentService(JdbcClient jdbc, AccountService accounts, ObjectMapper objectMapper) {
+        this(jdbc, accounts, objectMapper, null, null);
+    }
+
+    @Autowired
+    public AdminFulfillmentService(
+        JdbcClient jdbc,
+        AccountService accounts,
+        ObjectMapper objectMapper,
+        ObjectProvider<CodReconciliationService> codProvider,
+        ObjectProvider<RefundService> refundProvider
+    ) {
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.objectMapper = objectMapper;
+        this.codProvider = codProvider;
+        this.refundProvider = refundProvider;
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> list(
         String searchValue,
         String statusValue,
@@ -47,10 +68,25 @@ public class AdminFulfillmentService {
         int requestedLimit,
         int requestedOffset
     ) {
+        return list(searchValue, statusValue, carrierValue, null, null, requestedLimit, requestedOffset);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> list(
+        String searchValue,
+        String statusValue,
+        String carrierValue,
+        String fromDate,
+        String toDate,
+        int requestedLimit,
+        int requestedOffset
+    ) {
         String search = normalizeOptional(searchValue);
         String status = normalizeStatusFilter(statusValue);
         String carrier = normalizeOptional(carrierValue);
-        int limit = Math.max(1, Math.min(requestedLimit, 100));
+        Timestamp fromTs = parseStart(fromDate);
+        Timestamp toTs = parseEndExcl(toDate);
+        int limit = Math.max(1, Math.min(requestedLimit, CsvExportHelper.MAX_EXPORT_ROWS));
         int offset = Math.max(0, requestedOffset);
         Map<String, Object> params = Maps.of(
             "hasSearch", search != null,
@@ -59,9 +95,25 @@ public class AdminFulfillmentService {
             "status", status == null ? "" : status,
             "hasCarrier", carrier != null,
             "carrier", carrier == null ? "" : carrier.toLowerCase(Locale.ROOT),
+            "hasFrom", fromTs != null,
+            "fromTs", fromTs == null ? Timestamp.from(Instant.EPOCH) : fromTs,
+            "hasTo", toTs != null,
+            "toTs", toTs == null ? Timestamp.from(Instant.now().plusSeconds(365L * 86400)) : toTs,
             "limit", limit,
             "offset", offset
         );
+
+        String whereClause = """
+            where (:hasStatus=false or f.status=:status)
+              and (:hasCarrier=false or lower(coalesce(f.carrier,''))=:carrier)
+              and (:hasFrom=false or f.created_at>=:fromTs)
+              and (:hasTo=false or f.created_at<:toTs)
+              and (:hasSearch=false
+                or lower(f.shipment_number) like :search escape '\\'
+                or lower(o.order_number) like :search escape '\\'
+                or lower(o.email) like :search escape '\\'
+                or lower(coalesce(f.tracking_number,'')) like :search escape '\\')
+            """;
 
         List<Map<String, Object>> items = jdbc.sql("""
             select f.id,f.shipment_number,f.status,f.carrier,f.service_code,f.tracking_number,
@@ -75,13 +127,7 @@ public class AdminFulfillmentService {
             join customer_orders o on o.id=f.order_id
             left join warehouses w on w.id=f.warehouse_id
             left join fulfillment_items fi on fi.fulfillment_id=f.id
-            where (:hasStatus=false or f.status=:status)
-              and (:hasCarrier=false or lower(coalesce(f.carrier,''))=:carrier)
-              and (:hasSearch=false
-                or lower(f.shipment_number) like :search escape '\\'
-                or lower(o.order_number) like :search escape '\\'
-                or lower(o.email) like :search escape '\\'
-                or lower(coalesce(f.tracking_number,'')) like :search escape '\\')
+            """ + whereClause + """
             group by f.id,o.id,w.id
             order by
               case f.status when 'failed' then 0 when 'ready_to_ship' then 1 when 'processing' then 2 else 3 end,
@@ -92,14 +138,7 @@ public class AdminFulfillmentService {
         long total = jdbc.sql("""
             select count(*)
             from fulfillments f join customer_orders o on o.id=f.order_id
-            where (:hasStatus=false or f.status=:status)
-              and (:hasCarrier=false or lower(coalesce(f.carrier,''))=:carrier)
-              and (:hasSearch=false
-                or lower(f.shipment_number) like :search escape '\\'
-                or lower(o.order_number) like :search escape '\\'
-                or lower(o.email) like :search escape '\\'
-                or lower(coalesce(f.tracking_number,'')) like :search escape '\\')
-            """).params(params).query(Long.class).single();
+            """ + whereClause).params(params).query(Long.class).single();
 
         Map<String, Object> operationalSummary = jdbc.sql("""
             select count(*) total,
@@ -131,9 +170,14 @@ public class AdminFulfillmentService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> detail(String fulfillmentId) {
         Map<String, Object> fulfillment = jdbc.sql("""
-            select f.id,f.shipment_number,f.order_id,f.warehouse_id,f.status,f.carrier,f.service_code,
+            select f.id,f.shipment_number,f.order_id,f.warehouse_id,f.status,f.shipment_type,f.carrier,f.service_code,
               f.tracking_number,f.provider_reference,f.shipping_cost_cents,f.address_snapshot_json::text address_json,
               f.delivery_attempts,f.last_failure_reason,f.notes,f.version,
+              f.cod_amount_cents,f.fee_payer,f.redelivery_fee_cents,f.return_fee_cents,
+              extract(epoch from f.handed_over_at)*1000 handed_over_ms,
+              extract(epoch from f.next_redelivery_at)*1000 next_redelivery_ms,
+              extract(epoch from f.return_to_sender_at)*1000 rts_ms,
+              extract(epoch from f.overdue_flagged_at)*1000 overdue_ms,
               extract(epoch from f.estimated_delivery_at)*1000 estimated_delivery_ms,
               extract(epoch from f.shipped_at)*1000 shipped_ms,
               extract(epoch from f.delivered_at)*1000 delivered_ms,
@@ -149,6 +193,7 @@ public class AdminFulfillmentService {
             .orElseThrow(this::notFound);
 
         fulfillment.put("items", items(fulfillmentId));
+        fulfillment.put("parcelNetValueCents", parcelNetValueCents(fulfillmentId));
         fulfillment.put("events", events(fulfillmentId));
         fulfillment.put("nextStatuses", FulfillmentStateMachine.nextStatuses(String.valueOf(fulfillment.get("status"))));
         return fulfillment;
@@ -266,33 +311,30 @@ public class AdminFulfillmentService {
                 "Đơn có nhiều kiện; hãy hủy toàn đơn để giá trị đơn, thanh toán và tồn kho luôn nhất quán."
             );
         }
-        if ("returned".equals(targetStatus) && hasSiblingInStatus(fulfillment, "delivered")) {
-            throw new ApiException(
-                HttpStatus.CONFLICT,
-                "PARTIAL_RETURN_UNSUPPORTED",
-                "Đơn đã có kiện giao thành công; cần quy trình hoàn tiền và đối soát riêng trước khi hoàn kiện còn lại."
-            );
-        }
-        if ("delivered".equals(targetStatus) && hasSiblingInStatus(fulfillment, "returned")) {
-            throw new ApiException(
-                HttpStatus.CONFLICT,
-                "PARTIAL_DELIVERY_UNSUPPORTED",
-                "Đơn đã có kiện hoàn về; không thể ghi nhận giao một phần khi chưa có quy trình đối soát riêng."
-            );
-        }
 
         if ("shipped".equals(targetStatus)) {
             consumeReservations(fulfillment, actor.id());
+            jdbc.sql("update fulfillment_items set item_status='shipped' where fulfillment_id=:fid")
+                .param("fid", fulfillment.id()).update();
+        } else if ("delivered".equals(targetStatus)) {
+            jdbc.sql("update fulfillment_items set delivered_quantity=quantity,item_status='delivered' where fulfillment_id=:fid")
+                .param("fid", fulfillment.id()).update();
         } else if ("cancelled".equals(targetStatus)) {
             releaseReservations(fulfillment, actor.id(), reason);
+            jdbc.sql("update fulfillment_items set item_status='cancelled' where fulfillment_id=:fid")
+                .param("fid", fulfillment.id()).update();
         } else if ("returned".equals(targetStatus)) {
             releasePreDispatchReturn(fulfillment, actor.id(), reason);
+            jdbc.sql("update fulfillment_items set returned_quantity=quantity,item_status='returned' where fulfillment_id=:fid")
+                .param("fid", fulfillment.id()).update();
         }
 
         int changed = jdbc.sql("""
             update fulfillments set status=:target,
+              handed_over_at=case when :target='shipped' then coalesce(handed_over_at,now()) else handed_over_at end,
               shipped_at=case when :target='shipped' then coalesce(shipped_at,now()) else shipped_at end,
               delivered_at=case when :target='delivered' then coalesce(delivered_at,now()) else delivered_at end,
+              return_to_sender_at=case when :target='returned' then coalesce(return_to_sender_at,now()) else return_to_sender_at end,
               delivery_attempts=delivery_attempts+case when :target='failed' then 1 else 0 end,
               last_failure_reason=case
                 when :target='failed' then :reason
@@ -331,6 +373,87 @@ public class AdminFulfillmentService {
         return detail(fulfillment.id());
     }
 
+    @Transactional
+    public Map<String, Object> handover(String fulfillmentId, HandoverCommand cmd, AuthPrincipal actor, String correlationId) {
+        accounts.ensure(actor);
+        FulfillmentLock current = lock(fulfillmentId);
+        assertVersion(current, cmd.expectedVersion());
+        if (cmd.carrier() != null && !cmd.carrier().isBlank() && cmd.trackingNumber() != null && !cmd.trackingNumber().isBlank()) {
+            jdbc.sql("""
+                update fulfillments set carrier=:c,tracking_number=:t,handed_over_at=coalesce(handed_over_at,now()),version=version+1,updated_at=now()
+                where id=:id and version=:v
+                """).params(Map.of("c", cmd.carrier().trim(), "t", cmd.trackingNumber().trim(), "id", fulfillmentId, "v", current.version())).update();
+            current = lock(fulfillmentId);
+        } else {
+            jdbc.sql("update fulfillments set handed_over_at=coalesce(handed_over_at,now()),version=version+1,updated_at=now() where id=:id and version=:v")
+                .params(Map.of("id", fulfillmentId, "v", current.version())).update();
+            current = lock(fulfillmentId);
+        }
+        return changeStatus(fulfillmentId, new StatusChange("shipped", cmd.reason() == null || cmd.reason().isBlank() ? "Đã bàn giao cho đơn vị vận chuyển" : cmd.reason(), current.version()), actor, correlationId);
+    }
+
+    @Transactional
+    public Map<String, Object> scheduleRedelivery(String fulfillmentId, RedeliveryCommand cmd, AuthPrincipal actor, String correlationId) {
+        accounts.ensure(actor);
+        FulfillmentLock current = lock(fulfillmentId);
+        assertVersion(current, cmd.expectedVersion());
+        String feePayer = cmd.feePayer() != null && Set.of("store", "customer", "carrier").contains(cmd.feePayer()) ? cmd.feePayer() : "store";
+        Timestamp nextAt = cmd.nextRedeliveryAt() == null ? null : Timestamp.from(Instant.ofEpochMilli(cmd.nextRedeliveryAt()));
+        jdbc.sql("""
+            update fulfillments set next_redelivery_at=:nextAt,fee_payer=:feePayer,
+              redelivery_fee_cents=redelivery_fee_cents+:fee,version=version+1,updated_at=now()
+            where id=:id and version=:v
+            """).params(Maps.of(
+                "nextAt", nextAt,
+                "feePayer", feePayer,
+                "fee", Math.max(0L, cmd.redeliveryFeeCents()),
+                "id", fulfillmentId,
+                "v", current.version()
+            )).update();
+        FulfillmentLock updated = lock(fulfillmentId);
+        String reason = cmd.reason() == null || cmd.reason().isBlank() ? "Hẹn giao lại cho khách" : cmd.reason().trim();
+        if ("failed".equals(updated.status())) {
+            return changeStatus(fulfillmentId, new StatusChange("shipped", reason, updated.version()), actor, correlationId);
+        }
+        appendEvent(fulfillmentId, updated.status(), updated.status(), reason, actor.id(), Maps.of("feePayer", feePayer, "redeliveryFeeCents", cmd.redeliveryFeeCents()));
+        return detail(fulfillmentId);
+    }
+
+    @Transactional
+    public Map<String, Object> returnToSender(String fulfillmentId, ReturnToSenderCommand cmd, AuthPrincipal actor, String correlationId) {
+        accounts.ensure(actor);
+        FulfillmentLock current = lock(fulfillmentId);
+        assertVersion(current, cmd.expectedVersion());
+        String feePayer = cmd.feePayer() != null && Set.of("store", "customer", "carrier").contains(cmd.feePayer()) ? cmd.feePayer() : "store";
+        jdbc.sql("""
+            update fulfillments set return_to_sender_at=coalesce(return_to_sender_at,now()),fee_payer=:feePayer,
+              return_fee_cents=return_fee_cents+:fee,version=version+1,updated_at=now()
+            where id=:id and version=:v
+            """).params(Maps.of(
+                "feePayer", feePayer,
+                "fee", Math.max(0L, cmd.returnFeeCents()),
+                "id", fulfillmentId,
+                "v", current.version()
+            )).update();
+        FulfillmentLock updated = lock(fulfillmentId);
+        return changeStatus(fulfillmentId, new StatusChange("returned", cmd.reason(), updated.version()), actor, correlationId);
+    }
+
+    @Transactional
+    public Map<String, Object> markOverdue(String fulfillmentId, String reason, int expectedVersion, AuthPrincipal actor, String correlationId) {
+        accounts.ensure(actor);
+        FulfillmentLock current = lock(fulfillmentId);
+        assertVersion(current, expectedVersion);
+        jdbc.sql("""
+            update fulfillments set overdue_flagged_at=coalesce(overdue_flagged_at,now()),version=version+1,updated_at=now()
+            where id=:id and version=:v
+            """).params(Map.of("id", fulfillmentId, "v", current.version())).update();
+        String msg = reason == null || reason.isBlank() ? "Đánh dấu quá hạn giao hàng cần theo dõi ĐVVC" : reason.trim();
+        appendEvent(fulfillmentId, current.status(), current.status(), msg, actor.id(), Maps.of("overdueFlagged", true));
+        appendAudit(current, "fulfillment.overdue", Maps.of("overdue", false), Maps.of("overdue", true, "reason", msg), actor.id(), correlationId);
+        return detail(fulfillmentId);
+    }
+
     private boolean hasActiveSiblingForPartialCancellation(FulfillmentLock fulfillment) {
         return jdbc.sql("""
             select exists(
@@ -339,18 +462,6 @@ public class AdminFulfillmentService {
             )
             """).params(Map.of("orderId", fulfillment.orderId(), "id", fulfillment.id()))
             .query(Boolean.class).single();
-    }
-
-    private boolean hasSiblingInStatus(FulfillmentLock fulfillment, String status) {
-        return jdbc.sql("""
-            select exists(
-              select 1 from fulfillments where order_id=:orderId and id<>:id and status=:status
-            )
-            """).params(Map.of(
-                "orderId", fulfillment.orderId(),
-                "id", fulfillment.id(),
-                "status", status
-            )).query(Boolean.class).single();
     }
 
     private void releasePreDispatchReturn(FulfillmentLock fulfillment, String actorId, String reason) {
@@ -366,7 +477,7 @@ public class AdminFulfillmentService {
 
     private FulfillmentLock lock(String fulfillmentId) {
         return jdbc.sql("""
-            select f.id,f.shipment_number,f.order_id,f.status,f.carrier,f.tracking_number,f.version,
+            select f.id,f.shipment_number,f.order_id,f.status,f.carrier,f.tracking_number,f.version,f.cod_amount_cents,
               o.order_number,o.status order_status,o.payment_status,o.fulfillment_status
             from fulfillments f join customer_orders o on o.id=f.order_id
             where f.id=:id for update of f,o
@@ -378,6 +489,7 @@ public class AdminFulfillmentService {
                 rs.getString("carrier"),
                 rs.getString("tracking_number"),
                 rs.getInt("version"),
+                rs.getLong("cod_amount_cents"),
                 rs.getString("order_number"),
                 rs.getString("order_status"),
                 rs.getString("payment_status"),
@@ -528,6 +640,9 @@ public class AdminFulfillmentService {
         } else if (allDelivered) {
             orderStatus = "delivered";
             fulfillmentStatus = "fulfilled";
+        } else if (allTerminal && anyDelivered && anyReturned) {
+            orderStatus = "delivered";
+            fulfillmentStatus = "partially_delivered";
         } else if ((allReturnedOrDelivered || allReturnedOrCancelled) && anyReturned) {
             orderStatus = "returned";
             fulfillmentStatus = "returned";
@@ -549,39 +664,49 @@ public class AdminFulfillmentService {
         }
 
         String paymentStatus = fulfillment.paymentStatus();
-        if (allDelivered && "cod_pending".equals(paymentStatus)) {
-            int captured = jdbc.sql("""
-                update payments set status='succeeded',captured_at=coalesce(captured_at,now()),updated_at=now()
-                where order_id=:orderId and method='cod' and status='pending'
-                """).param("orderId", fulfillment.orderId()).update();
-            if (captured != 1) {
-                throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "PAYMENT_STATE_CONFLICT",
-                    "Không thể xác nhận thu tiền COD cho đơn hàng."
-                );
+        boolean isCodOrder = Boolean.TRUE.equals(
+            jdbc.sql("select exists(select 1 from payments where order_id=:oid and method='cod')")
+                .param("oid", fulfillment.orderId()).query(Boolean.class).single()
+        );
+
+        if ("delivered".equals(changedStatus) && isCodOrder && Set.of("cod_pending", "cod_collected", "failed").contains(paymentStatus)) {
+            long expectedCod = fulfillment.codAmountCents() > 0 ? fulfillment.codAmountCents() : parcelNetValueCents(fulfillment.id());
+            CodReconciliationService codSvc = codProvider == null ? null : codProvider.getIfAvailable();
+            if (codSvc != null) {
+                codSvc.recordDeliveredCod(fulfillment.id(), fulfillment.orderId(), fulfillment.carrier(), expectedCod);
             }
-            paymentStatus = "paid";
+            paymentStatus = "cod_collected";
+        } else if ("returned".equals(changedStatus)) {
+            jdbc.sql("""
+                update cod_collections set status='cancelled',updated_at=now()
+                where fulfillment_id=:fid and status='pending_collection'
+                """).param("fid", fulfillment.id()).update();
+
+            if (!isCodOrder && Set.of("paid", "partially_refunded", "refund_pending").contains(paymentStatus)) {
+                long parcelValue = parcelNetValueCents(fulfillment.id());
+                RefundService refundSvc = refundProvider == null ? null : refundProvider.getIfAvailable();
+                if (parcelValue > 0 && refundSvc != null) {
+                    refundSvc.createSystemRefundRequest(
+                        fulfillment.orderId(),
+                        null,
+                        fulfillment.id(),
+                        parcelValue,
+                        "Hoàn tiền cho kiện hoàn về " + fulfillment.shipmentNumber(),
+                        actorId
+                    );
+                    paymentStatus = "refund_pending";
+                }
+            } else if (allReturnedOrCancelled && "cod_pending".equals(paymentStatus)) {
+                jdbc.sql("update payments set status='cancelled',updated_at=now() where order_id=:oid and method='cod' and status='pending'")
+                    .param("oid", fulfillment.orderId()).update();
+                paymentStatus = "cancelled";
+            }
         } else if (allCancelled && Set.of("pending", "failed", "cod_pending").contains(paymentStatus)) {
             jdbc.sql("""
                 update payments set status='cancelled',updated_at=now()
                 where order_id=:orderId and status in ('pending','failed')
                 """).param("orderId", fulfillment.orderId()).update();
             paymentStatus = "cancelled";
-        } else if (allTerminal && !allDelivered && "cod_pending".equals(paymentStatus)) {
-            String terminalPaymentStatus = anyDelivered ? "failed" : "cancelled";
-            jdbc.sql("""
-                update payments set status=:status,
-                  failure_code=case when :status='failed' then 'PARTIAL_DELIVERY_REVIEW' else failure_code end,
-                  failure_message=case when :status='failed'
-                    then 'Đơn có kết quả giao/hoàn hỗn hợp, cần đối soát thủ công.' else failure_message end,
-                  updated_at=now()
-                where order_id=:orderId and method='cod' and status='pending'
-                """).params(Map.of(
-                    "status", terminalPaymentStatus,
-                    "orderId", fulfillment.orderId()
-                )).update();
-            paymentStatus = terminalPaymentStatus;
         }
 
         int changed = jdbc.sql("""
@@ -708,9 +833,18 @@ public class AdminFulfillmentService {
             )).update();
     }
 
+    private long parcelNetValueCents(String fulfillmentId) {
+        return jdbc.sql("""
+            select coalesce(sum(round((oi.total_cents::numeric * fi.quantity) / greatest(oi.quantity, 1))),0)::bigint
+            from fulfillment_items fi join order_items oi on oi.id=fi.order_item_id
+            where fi.fulfillment_id=:fid
+            """).param("fid", fulfillmentId).query(Long.class).single();
+    }
+
     private List<Map<String, Object>> items(String fulfillmentId) {
         return jdbc.sql("""
             select oi.id,oi.sku,oi.product_name,oi.variant_name,oi.image_url,fi.quantity,
+              fi.delivered_quantity,fi.returned_quantity,fi.item_status,
               oi.unit_price_cents,oi.total_cents,ir.status reservation_status
             from fulfillment_items fi
             join order_items oi on oi.id=fi.order_item_id
@@ -723,6 +857,9 @@ public class AdminFulfillmentService {
                 "variantName", rs.getString("variant_name"),
                 "imageUrl", rs.getString("image_url"),
                 "quantity", rs.getInt("quantity"),
+                "deliveredQuantity", rs.getInt("delivered_quantity"),
+                "returnedQuantity", rs.getInt("returned_quantity"),
+                "itemStatus", rs.getString("item_status"),
                 "unitPriceCents", rs.getLong("unit_price_cents"),
                 "totalCents", rs.getLong("total_cents"),
                 "reservationStatus", rs.getString("reservation_status")
@@ -786,12 +923,21 @@ public class AdminFulfillmentService {
             "warehouseCode", rs.getString("warehouse_code"),
             "warehouseName", rs.getString("warehouse_name"),
             "status", rs.getString("status"),
+            "shipmentType", rs.getString("shipment_type"),
             "carrier", rs.getString("carrier"),
             "serviceCode", rs.getString("service_code"),
             "trackingNumber", rs.getString("tracking_number"),
             "providerReference", rs.getString("provider_reference"),
             "shippingCostCents", rs.getLong("shipping_cost_cents"),
+            "codAmountCents", rs.getLong("cod_amount_cents"),
+            "feePayer", rs.getString("fee_payer"),
+            "redeliveryFeeCents", rs.getLong("redelivery_fee_cents"),
+            "returnFeeCents", rs.getLong("return_fee_cents"),
             "address", parseJson(rs.getString("address_json")),
+            "handedOverAt", epochMillis(rs, "handed_over_ms"),
+            "nextRedeliveryAt", epochMillis(rs, "next_redelivery_ms"),
+            "returnToSenderAt", epochMillis(rs, "rts_ms"),
+            "overdueFlaggedAt", epochMillis(rs, "overdue_ms"),
             "estimatedDeliveryAt", epochMillis(rs, "estimated_delivery_ms"),
             "shippedAt", epochMillis(rs, "shipped_ms"),
             "deliveredAt", epochMillis(rs, "delivered_ms"),
@@ -887,6 +1033,48 @@ public class AdminFulfillmentService {
         return value == null ? null : value.longValue();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public byte[] exportCsv(String search, String status, String carrier, String from, String to) {
+        Map<String, Object> page = list(search, status, carrier, from, to, CsvExportHelper.MAX_EXPORT_ROWS, 0);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) page.get("items");
+        List<String> headers = List.of(
+            "Mã phiếu giao", "Mã đơn", "Kho", "Trạng thái", "ĐVVC", "Mã vận đơn",
+            "Số lần thất bại", "Khách hàng", "SĐT", "Số lượng"
+        );
+        List<List<Object>> rows = items.stream().map(f -> List.<Object>of(
+            f.get("shipmentNumber"),
+            f.get("orderNumber"),
+            f.get("warehouseCode"),
+            f.get("status"),
+            f.get("carrier"),
+            f.get("trackingNumber"),
+            f.get("deliveryAttempts"),
+            f.get("email"),
+            f.get("phone"),
+            f.get("totalQuantity")
+        )).toList();
+        return CsvExportHelper.buildCsv(headers, rows);
+    }
+
+    private static Timestamp parseStart(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return Timestamp.from(LocalDate.parse(raw.trim()).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Timestamp parseEndExcl(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return Timestamp.from(LocalDate.parse(raw.trim()).plusDays(1).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public record TrackingChange(
         String carrier,
         String serviceCode,
@@ -899,6 +1087,9 @@ public class AdminFulfillmentService {
     ) {}
 
     public record StatusChange(String status, String reason, int expectedVersion) {}
+    public record HandoverCommand(String carrier, String trackingNumber, String reason, int expectedVersion) {}
+    public record RedeliveryCommand(Long nextRedeliveryAt, String feePayer, long redeliveryFeeCents, String reason, int expectedVersion) {}
+    public record ReturnToSenderCommand(String feePayer, long returnFeeCents, String reason, int expectedVersion) {}
 
     private record FulfillmentLock(
         String id,
@@ -908,6 +1099,7 @@ public class AdminFulfillmentService {
         String carrier,
         String trackingNumber,
         int version,
+        long codAmountCents,
         String orderNumber,
         String orderStatus,
         String paymentStatus,

@@ -3,77 +3,77 @@ import Link from 'next/link';
 import {
   ArrowRight,
   Leaf,
-  Quote,
   RotateCcw,
   Ruler,
   ShieldCheck,
   Sparkles,
-  Star,
   Truck,
 } from 'lucide-react';
 
+import { CatalogErrorBanner } from '@/components/storefront/catalog-error-banner';
 import { ProductCard } from '@/components/storefront/product-card';
 import { ProductImage } from '@/components/storefront/product-image';
+import { Recommendations } from '@/components/storefront/recommendations';
 import { SiteFooter } from '@/components/storefront/site-footer';
 import { SiteHeader } from '@/components/storefront/site-header';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { listCatalogProductsFromDb } from '@/lib/catalog-repository';
+import { formatVnd } from '@/lib/catalog-data';
+import { listCatalogProductsResult } from '@/lib/catalog-repository';
+import { commerceServerRequest } from '@/lib/commerce-api-server';
+import {
+  DEFAULT_STORE_SETTINGS,
+  type PublicStoreSettings,
+} from '@/lib/store-settings';
 
 export const dynamic = 'force-dynamic';
 
-const categoryCards = [
-  {
-    title: 'Nữ',
-    copy: 'Những đường cắt mềm, tôn dáng tự nhiên và dễ mặc mỗi ngày.',
-    href: '/san-pham?danh-muc=nu',
-    position: '50% 0%',
-    alt: 'Bộ sưu tập thời trang nữ NÉT',
-    count: '10 thiết kế',
-  },
-  {
-    title: 'Nam',
-    copy: 'Tối giản có cấu trúc, cân bằng giữa lịch thiệp và thoải mái.',
-    href: '/san-pham?danh-muc=nam',
-    position: '0% 100%',
-    alt: 'Bộ sưu tập thời trang nam NÉT',
-    count: '07 thiết kế',
-  },
-  {
-    title: 'Phụ kiện',
-    copy: 'Điểm nhấn vừa đủ, đồng hành bền bỉ qua nhiều mùa.',
-    href: '/san-pham?danh-muc=phu-kien',
-    position: '100% 100%',
-    alt: 'Phụ kiện da NÉT',
-    count: '05 thiết kế',
-  },
-];
-
-const testimonials = [
-  {
-    quote:
-      'Đầm lên phom rất gọn nhưng không gò bó. Hướng dẫn size rõ nên mình chọn đúng ngay lần đầu.',
-    name: 'Minh Anh',
-    detail: 'Đã mua Đầm midi An · Size M',
-  },
-  {
-    quote:
-      'Chất linen mềm và ít nhăn hơn mình nghĩ. Đóng gói đẹp, giao đúng ngày đã hẹn.',
-    name: 'Hoàng Nam',
-    detail: 'Đã mua Sơ mi resort Trầm · Size L',
-  },
-  {
-    quote:
-      'Chính sách đổi size dễ hiểu, nhân viên hỗ trợ rất nhanh. Đây là kiểu dịch vụ mình muốn quay lại.',
-    name: 'Hải Yến',
-    detail: 'Khách hàng thân thiết từ 2025',
-  },
-];
-
-import { Recommendations } from '@/components/storefront/recommendations';
-
 export default async function Home() {
-  const catalogProducts = await listCatalogProductsFromDb();
+  const [catalogResult, settings] = await Promise.all([
+    listCatalogProductsResult(),
+    commerceServerRequest<PublicStoreSettings>('/settings/public').catch(
+      () => DEFAULT_STORE_SETTINGS,
+    ),
+  ]);
+
+  const catalogProducts = catalogResult.ok ? catalogResult.data : [];
+  const heroHighlight = catalogProducts[0] ?? null;
+  const heroHighlightPrice = heroHighlight?.variants[0]?.priceCents ?? 0;
+
+  const categoryCards = [
+    {
+      title: 'Nữ',
+      slug: 'nu',
+      copy: 'Những đường cắt mềm, tôn dáng tự nhiên và dễ mặc mỗi ngày.',
+      href: '/san-pham?danh-muc=nu',
+      position: '50% 0%',
+      alt: 'Bộ sưu tập thời trang nữ NÉT',
+      count: catalogProducts.filter((p) => p.categorySlug === 'nu' || p.category === 'Nữ').length,
+    },
+    {
+      title: 'Nam',
+      slug: 'nam',
+      copy: 'Tối giản có cấu trúc, cân bằng giữa lịch thiệp và thoải mái.',
+      href: '/san-pham?danh-muc=nam',
+      position: '0% 100%',
+      alt: 'Bộ sưu tập thời trang nam NÉT',
+      count: catalogProducts.filter((p) => p.categorySlug === 'nam' || p.category === 'Nam').length,
+    },
+    {
+      title: 'Phụ kiện',
+      slug: 'phu-kien',
+      copy: 'Điểm nhấn vừa đủ, đồng hành bền bỉ qua nhiều mùa.',
+      href: '/san-pham?danh-muc=phu-kien',
+      position: '100% 100%',
+      alt: 'Phụ kiện da NÉT',
+      count: catalogProducts.filter(
+        (p) => p.categorySlug === 'phu-kien' || p.category === 'Phụ kiện',
+      ).length,
+    },
+  ];
+
+  const newArrivalsCount = catalogProducts.filter((p) => p.isNew).length;
+
   return (
     <main className="min-h-screen bg-background text-foreground">
       <SiteHeader />
@@ -94,7 +94,7 @@ export default async function Home() {
               className="mb-6 w-fit bg-accent/12 text-accent ring-1 ring-accent/25"
               variant="secondary"
             >
-              <Sparkles /> Bộ sưu tập Thu 2026
+              <Sparkles /> Bộ sưu tập hiện tại
             </Badge>
             <p className="mb-4 text-xs font-semibold uppercase tracking-[0.24em] text-primary/70">
               Quietly distinct
@@ -127,62 +127,57 @@ export default async function Home() {
                 Tìm size của bạn
               </Button>
             </div>
-            <div className="mt-10 flex items-center gap-6 text-xs text-primary/65">
-              <div className="flex -space-x-2" aria-hidden="true">
-                {['MA', 'HN', 'HY'].map((name) => (
-                  <span
-                    key={name}
-                    className="flex size-8 items-center justify-center rounded-full border-2 border-[#eee5d8] bg-primary text-[9px] font-bold text-primary-foreground"
-                  >
-                    {name}
-                  </span>
-                ))}
-              </div>
-              <span>
-                <strong className="text-primary">4,8/5</strong> từ hơn 1.200
-                khách hàng
-              </span>
-            </div>
           </div>
-          <div className="absolute bottom-5 right-5 hidden max-w-xs rounded-2xl border border-white/50 bg-white/78 p-4 shadow-sm backdrop-blur-md lg:block">
-            <div className="flex items-center justify-between gap-8">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                  Được yêu thích
-                </p>
-                <p className="mt-1 font-heading text-lg font-medium">
-                  Sơ mi resort Trầm
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  690.000đ · Còn đủ size
-                </p>
+
+          {heroHighlight ? (
+            <div className="absolute bottom-5 right-5 hidden max-w-xs rounded-2xl border border-white/50 bg-white/78 p-4 shadow-sm backdrop-blur-md lg:block">
+              <div className="flex items-center justify-between gap-8">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                    Thiết kế nổi bật
+                  </p>
+                  <p className="mt-1 font-heading text-lg font-medium">
+                    {heroHighlight.name}
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {formatVnd(heroHighlightPrice)}
+                  </p>
+                </div>
+                <Button
+                  nativeButton={false}
+                  size="icon"
+                  variant="secondary"
+                  className="rounded-full"
+                  render={<Link href={`/san-pham/${heroHighlight.slug}`} />}
+                  aria-label={`Xem ${heroHighlight.name}`}
+                >
+                  <ArrowRight />
+                </Button>
               </div>
-              <Button
-                nativeButton={false}
-                size="icon"
-                variant="secondary"
-                className="rounded-full"
-                render={<Link href="/san-pham/so-mi-resort-tram" />}
-                aria-label="Xem Sơ mi resort Trầm"
-              >
-                <ArrowRight />
-              </Button>
             </div>
-          </div>
+          ) : null}
         </div>
       </section>
 
       <section className="border-y border-border bg-card">
         <div className="mx-auto grid max-w-[1440px] gap-6 px-4 py-7 sm:grid-cols-2 sm:px-8 lg:grid-cols-4 lg:px-12">
           {[
-            [Truck, 'Giao nhanh toàn quốc', 'Dự kiến 2–5 ngày làm việc'],
-            [RotateCcw, 'Đổi size 30 ngày', 'Thao tác online trong 2 phút'],
+            [
+              Truck,
+              'Giao hàng theo vùng',
+              `Dự kiến ${settings.standardEtaMinDays}–${settings.standardEtaMaxDays} ngày · Miễn phí từ ${formatVnd(settings.freeShippingThresholdCents)}`,
+            ],
+            [
+              RotateCcw,
+              `Đổi size ${settings.returnWindowDays} ngày`,
+              'Gửi yêu cầu trực tuyến ngay trên đơn hàng',
+            ],
             [
               ShieldCheck,
               'Thanh toán an toàn',
               'Bảo vệ dữ liệu theo tiêu chuẩn',
             ],
-            [Ruler, 'Tư vấn đúng size', 'Theo số đo và phom sản phẩm'],
+            [Ruler, 'Tư vấn đúng size', 'Theo số đo và phom sản phẩm thực tế'],
           ].map(([Icon, title, copy]) => (
             <div key={String(title)} className="flex items-start gap-4">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary text-primary">
@@ -228,7 +223,8 @@ export default async function Home() {
               />
               <div className="absolute inset-0 bg-gradient-to-t from-primary/90 via-primary/5 to-transparent" />
               <span className="absolute left-5 top-5 text-xs font-semibold text-white/70">
-                0{index + 1} · {category.count}
+                0{index + 1}
+                {catalogResult.ok ? ` · ${category.count} thiết kế` : ''}
               </span>
               <div className="absolute inset-x-0 bottom-0 p-6 text-white sm:p-7">
                 <h3 className="font-heading text-4xl font-semibold">
@@ -251,11 +247,14 @@ export default async function Home() {
         <div className="mx-auto max-w-[1440px] px-4 py-20 sm:px-8 lg:px-12">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-                22 thiết kế · 16 mặt hàng mới
-              </p>
+              {catalogResult.ok ? (
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
+                  {catalogProducts.length} thiết kế đang mở bán ·{' '}
+                  {newArrivalsCount} mặt hàng mới
+                </p>
+              ) : null}
               <h2 className="mt-2 font-heading text-4xl font-semibold tracking-[-0.04em] sm:text-5xl">
-                Bộ sưu tập vừa cập bến
+                Bộ sưu tập hiện có
               </h2>
             </div>
             <Button
@@ -267,11 +266,20 @@ export default async function Home() {
               Xem tất cả <ArrowRight />
             </Button>
           </div>
-          <div className="mt-9 grid grid-cols-2 gap-x-5 gap-y-12 md:grid-cols-4 lg:gap-x-7">
-            {catalogProducts.slice(6, 14).map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
+          {catalogResult.ok ? (
+            <div className="mt-9 grid grid-cols-2 gap-x-5 gap-y-12 md:grid-cols-4 lg:gap-x-7">
+              {catalogProducts.slice(0, 8).map((product) => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+          ) : (
+            <div className="mt-8">
+              <CatalogErrorBanner
+                title="Chưa tải được danh mục sản phẩm thực tế"
+                message={catalogResult.error}
+              />
+            </div>
+          )}
         </div>
       </section>
 
@@ -308,100 +316,15 @@ export default async function Home() {
             Chất liệu được chọn cho khí hậu và nhịp sống Việt Nam.
           </h2>
           <p className="mt-6 max-w-lg text-sm leading-7 text-primary-foreground/68">
-            Linen xử lý mềm, Tencel có nguồn gốc rõ ràng và cotton định lượng
-            bền. Mỗi chất liệu đều được thử độ co, bền màu và cảm giác sau nhiều
-            lần giặt trước khi đưa vào bộ sưu tập.
+            Mỗi sản phẩm công bố minh bạch chất liệu, hướng dẫn bảo quản và số
+            đo chi tiết theo từng thiết kế ngay trên trang sản phẩm.
           </p>
-          <div className="mt-9 grid grid-cols-3 gap-4 border-y border-white/10 py-6">
-            {[
-              ['32', 'lần thử phom'],
-              ['18', 'chỉ số QC'],
-              ['4,8/5', 'độ hài lòng'],
-            ].map(([value, label]) => (
-              <div key={label}>
-                <strong className="font-heading text-3xl">{value}</strong>
-                <span className="mt-1 block text-xs text-primary-foreground/50">
-                  {label}
-                </span>
-              </div>
-            ))}
-          </div>
           <Link
             href="/cau-chuyen"
             className="mt-8 inline-flex items-center gap-2 text-sm font-semibold"
           >
-            Đọc câu chuyện NÉT <ArrowRight className="size-4" />
+            Đọc câu chuyện {settings.storeName} <ArrowRight className="size-4" />
           </Link>
-        </div>
-      </section>
-
-      <section className="mx-auto max-w-[1440px] px-4 pb-20 sm:px-8 lg:px-12">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-              NÉT trong đời thật
-            </p>
-            <h2 className="mt-2 font-heading text-4xl font-semibold tracking-[-0.04em] sm:text-5xl">
-              Khách hàng nói gì?
-            </h2>
-          </div>
-          <div className="flex items-center gap-2 text-sm">
-            <div className="flex gap-0.5 text-accent">
-              {Array.from({ length: 5 }).map((_, index) => (
-                <Star key={index} className="size-4 fill-current" />
-              ))}
-            </div>
-            <strong>4,8/5</strong>
-            <span className="text-muted-foreground">· 1.248 đánh giá</span>
-          </div>
-        </div>
-        <div className="mt-8 grid gap-5 md:grid-cols-3">
-          {testimonials.map((testimonial) => (
-            <article
-              key={testimonial.name}
-              className="flex min-h-64 flex-col rounded-[1.5rem] border border-border bg-card p-6"
-            >
-              <Quote className="size-7 text-accent" />
-              <blockquote className="mt-5 flex-1 font-heading text-xl font-medium leading-8">
-                “{testimonial.quote}”
-              </blockquote>
-              <div className="mt-6 border-t border-border pt-4">
-                <p className="text-sm font-semibold">{testimonial.name}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {testimonial.detail}
-                </p>
-              </div>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section className="mx-auto max-w-[1440px] px-4 pb-8 sm:px-8 lg:px-12">
-        <div className="overflow-hidden rounded-[2rem] bg-[#d8c5ae] px-7 py-12 text-primary sm:px-12 lg:flex lg:items-center lg:justify-between lg:gap-12">
-          <div className="max-w-2xl">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em]">
-              NÉT letter · 2 email/tháng
-            </p>
-            <h2 className="mt-3 font-heading text-4xl font-semibold leading-tight">
-              Câu chuyện chất liệu và ưu đãi vừa đủ.
-            </h2>
-            <p className="mt-3 text-sm text-primary/65">
-              Nhận mã giảm 10% cho đơn đầu tiên. Không gửi email dồn dập.
-            </p>
-          </div>
-          <form className="mt-7 flex max-w-md flex-1 gap-2 lg:mt-0">
-            <label htmlFor="newsletter-email" className="sr-only">
-              Email nhận bản tin
-            </label>
-            <input
-              id="newsletter-email"
-              type="email"
-              required
-              placeholder="Email của bạn"
-              className="h-12 min-w-0 flex-1 rounded-full border border-primary/15 bg-white/70 px-5 text-sm outline-none focus:ring-2 focus:ring-accent"
-            />
-            <Button className="h-12 rounded-full px-6">Đăng ký</Button>
-          </form>
         </div>
       </section>
 

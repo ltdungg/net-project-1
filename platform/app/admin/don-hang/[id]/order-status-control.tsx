@@ -35,7 +35,13 @@ export function OrderStatusControl({
   paymentStatus: string;
   fulfillmentId?: string;
 }) {
-  const paymentReady = ['paid', 'cod_pending'].includes(paymentStatus);
+  const paymentReady = [
+    'paid',
+    'cod_pending',
+    'cod_collected',
+    'partially_refunded',
+    'refund_pending',
+  ].includes(paymentStatus);
   const options = (orderTransitions[currentStatus] ?? []).filter(
     (option) =>
       !['shipped', 'delivered', 'returned'].includes(option) &&

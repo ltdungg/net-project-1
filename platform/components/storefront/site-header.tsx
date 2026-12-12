@@ -14,7 +14,12 @@ import {
 
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/components/auth/auth-provider';
+import { formatVnd } from '@/lib/catalog-data';
 import { commerceRequest } from '@/lib/commerce-api-client';
+import {
+  DEFAULT_STORE_SETTINGS,
+  type PublicStoreSettings,
+} from '@/lib/store-settings';
 
 const navItems = [
   { label: 'Nữ', href: '/san-pham?danh-muc=nu' },
@@ -29,7 +34,18 @@ export function SiteHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [cartCount, setCartCount] = useState(0);
+  const [settings, setSettings] = useState<PublicStoreSettings>(
+    DEFAULT_STORE_SETTINGS,
+  );
   const favoriteCount = favoriteIds.length;
+
+  useEffect(() => {
+    commerceRequest<PublicStoreSettings>('/settings/public')
+      .then((data) => {
+        if (data?.storeName) setSettings(data);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     function syncCart() {
@@ -48,13 +64,13 @@ export function SiteHeader() {
   return (
     <>
       <div className="bg-primary px-4 py-2 text-center text-[10px] font-semibold uppercase tracking-[0.14em] text-primary-foreground sm:text-[11px] sm:tracking-[0.18em]">
-        Miễn phí giao hàng từ 799.000đ
+        Miễn phí giao hàng từ {formatVnd(settings.freeShippingThresholdCents)}
         <span className="mx-2 text-primary-foreground/35">•</span>
-        Đổi size trong 30 ngày
+        Đổi size trong {settings.returnWindowDays} ngày
         <span className="mx-2 hidden text-primary-foreground/35 sm:inline">
           •
         </span>
-        <span className="hidden sm:inline">Hotline 1900 636 468</span>
+        <span className="hidden sm:inline">Hotline {settings.hotline}</span>
       </div>
       <header className="sticky top-0 z-40 border-b border-border/70 bg-background/92 backdrop-blur-xl">
         <div className="mx-auto flex h-18 max-w-[1440px] items-center justify-between px-4 sm:px-8 lg:px-12">
@@ -98,7 +114,11 @@ export function SiteHeader() {
                   {[
                     ['Câu chuyện NÉT', '/cau-chuyen'],
                     ['Hướng dẫn chọn size', '/huong-dan-chon-size'],
-                    ['Theo dõi đơn hàng', '/tai-khoan'],
+                    ['Chính sách cửa hàng', '/chinh-sach'],
+                    [
+                      'Theo dõi đơn hàng',
+                      user ? '/tai-khoan/don-hang' : '/tra-cuu-don-hang',
+                    ],
                   ].map(([label, href]) => (
                     <Link
                       key={href}

@@ -14,6 +14,8 @@ BEGIN
     SELECT 1 FROM customer_orders o
     WHERE o.id LIKE 'demo-v1-order-%' AND (
       o.subtotal_cents <> (SELECT sum(unit_price_cents*quantity) FROM order_items WHERE order_id=o.id)
+      OR o.discount_total_cents <> (SELECT sum(discount_cents) FROM order_items WHERE order_id=o.id)
+      OR (o.subtotal_cents - o.discount_total_cents) <> (SELECT sum(total_cents) FROM order_items WHERE order_id=o.id)
       OR o.discount_total_cents <> coalesce((SELECT sum(discount_cents) FROM order_promotions WHERE order_id=o.id),0)
       OR o.grand_total_cents <> (SELECT sum(amount_cents) FROM payments WHERE order_id=o.id)
       OR o.grand_total_cents <> o.subtotal_cents-o.discount_total_cents+o.shipping_total_cents+o.tax_total_cents

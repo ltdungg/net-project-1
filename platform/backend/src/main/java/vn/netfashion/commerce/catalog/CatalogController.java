@@ -1,7 +1,5 @@
 package vn.netfashion.commerce.catalog;
 
-import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -9,7 +7,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.netfashion.commerce.common.ApiEnvelope;
-import vn.netfashion.commerce.common.Maps;
 
 @RestController
 @RequestMapping("/api/products")
@@ -22,17 +19,22 @@ public class CatalogController {
     ApiEnvelope<Map<String, Object>> products(
         @RequestParam(required = false, name = "q") String query,
         @RequestParam(required = false) String category,
-        @RequestParam(defaultValue = "false") boolean featured
+        @RequestParam(required = false) String size,
+        @RequestParam(required = false) String color,
+        @RequestParam(required = false) Long minPrice,
+        @RequestParam(required = false) Long maxPrice,
+        @RequestParam(defaultValue = "false") boolean saleOnly,
+        @RequestParam(defaultValue = "false") boolean newOnly,
+        @RequestParam(defaultValue = "false") boolean featured,
+        @RequestParam(defaultValue = "false") boolean inStockOnly,
+        @RequestParam(defaultValue = "featured") String sort,
+        @RequestParam(required = false) Integer page,
+        @RequestParam(required = false) Integer pageSize
     ) {
-        String normalizedQuery = query == null ? null : query.trim().toLowerCase(Locale.ROOT);
-        String normalizedCategory = category == null ? null : category.trim().toLowerCase(Locale.ROOT);
-        List<Map<String, Object>> items = catalog.products().stream().filter(product -> {
-            if (featured && !Boolean.TRUE.equals(product.get("featured"))) return false;
-            if (normalizedCategory != null && !String.valueOf(product.get("category")).toLowerCase(Locale.ROOT).equals(normalizedCategory)) return false;
-            if (normalizedQuery == null || normalizedQuery.isBlank()) return true;
-            return (product.get("name") + " " + product.get("subtitle") + " " + product.get("material")).toLowerCase(Locale.ROOT).contains(normalizedQuery);
-        }).toList();
-        return ApiEnvelope.ok(Maps.of("items", items, "total", items.size()));
+        return ApiEnvelope.ok(catalog.searchStorefront(
+            query, category, size, color, minPrice, maxPrice,
+            saleOnly, newOnly, featured, inStockOnly, sort, page, pageSize
+        ));
     }
 
     @GetMapping("/{slug}")

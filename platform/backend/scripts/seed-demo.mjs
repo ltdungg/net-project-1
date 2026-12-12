@@ -220,7 +220,7 @@ for (const o of orders.sort((a, b) => a.created - b.created)) {
     created_at: stamp(o.created), updated_at: stamp(finished), idempotency_key: oid });
   insert('payments', { id: id('payment', o.n), order_id: oid, provider: o.method === 'cod' ? 'cod' : 'mockpay', method: o.method,
     status: paymentStatus === 'paid' ? 'succeeded' : paymentStatus === 'cod_pending' ? 'pending' : paymentStatus,
-    amount_cents: total, idempotency_key: id('payment', o.n),
+    amount_cents: total, refunded_amount_cents: paymentStatus === 'refunded' ? total : 0, idempotency_key: id('payment', o.n),
     failure_code: o.failed ? 'DEMO_DECLINED' : null, failure_message: o.failed ? 'Giao dịch mẫu bị từ chối' : null,
     captured_at: ['paid', 'refunded'].includes(paymentStatus) ? stamp(o.created + (o.method === 'cod' ? stateHours.delivered * hour : 60000)) : null,
     provider_metadata_json: json({ demo: true }), created_at: stamp(o.created), updated_at: stamp(finished) });
@@ -231,11 +231,27 @@ for (const o of orders.sort((a, b) => a.created - b.created)) {
   insert('fulfillments', { id: fid, shipment_number: `SHP-DEMO-${String(o.n).padStart(4, '0')}`, order_id: oid, warehouse_id: warehouse,
     status: fulfillmentState, carrier: shipped || o.state === 'ready_to_ship' ? ['GHN (mô phỏng)', 'GHTK (mô phỏng)', 'Viettel Post (mô phỏng)'][o.n % 3] : null,
     tracking_number: shipped || o.state === 'ready_to_ship' ? `DEMO${String(o.n).padStart(10, '0')}` : null,
-    shipping_cost_cents: 25000, address_snapshot_json: json(address(c)), estimated_delivery_at: cancelled ? null : stamp(o.created + 3 * day),
+    shipping_cost_cents: 25000, cod_amount_cents: o.method === 'cod' ? total : 0, address_snapshot_json: json(address(c)), estimated_delivery_at: cancelled ? null : stamp(o.created + 3 * day),
     shipped_at: shipped ? stamp(o.created + stateHours.shipped * hour) : null, delivered_at: ['delivered', 'returned', 'refunded'].includes(o.state) ? stamp(o.created + stateHours.delivered * hour) : null,
     delivery_attempts: ['delivered', 'returned', 'refunded'].includes(o.state) ? (o.n % 9 === 0 ? 2 : 1) : o.deliveryFailed ? 1 : 0,
     last_failure_reason: o.deliveryFailed ? 'Khách hẹn giao lại vào ngày hôm sau.' : null,
     idempotency_key: fid, version: 1, created_at: stamp(o.created), updated_at: stamp(finished) });
+  if (o.method === 'cod') {
+    const codStatus = cancelled || ['returned', 'refunded'].includes(o.state)
+      ? 'cancelled'
+      : o.state === 'delivered' ? 'reconciled' : 'pending_collection';
+    insert('cod_collections', {
+      id: `codcol-${fid}`, fulfillment_id: fid, order_id: oid,
+      carrier: shipped || o.state === 'ready_to_ship' ? ['GHN (mô phỏng)', 'GHTK (mô phỏng)', 'Viettel Post (mô phỏng)'][o.n % 3] : 'NÉT Express',
+      expected_cod_cents: total,
+      collected_cod_cents: o.state === 'delivered' ? total : 0,
+      remitted_cod_cents: o.state === 'delivered' ? total : 0,
+      status: codStatus,
+      collected_at: o.state === 'delivered' ? stamp(o.created + stateHours.delivered * hour) : null,
+      reconciled_at: o.state === 'delivered' ? stamp(o.created + (stateHours.delivered + 12) * hour) : null,
+      created_at: stamp(o.created), updated_at: stamp(finished)
+    });
+  }
   const orderTimeline = pending ? ['pending_payment'] : cancelled ? ['pending_payment', 'cancelled']
     : ['confirmed', ...(!['confirmed'].includes(o.state) ? ['processing'] : []),
       ...(['ready_to_ship', 'shipped', 'delivered', 'returned', 'refunded'].includes(o.state) ? ['ready_to_ship'] : []),
@@ -254,27 +270,80 @@ for (const o of orders.sort((a, b) => a.created - b.created)) {
     from_status: i === 0 ? null : fulfillmentTimeline[i - 1], to_status: state,
     reason: state === 'failed' ? 'Khách hẹn giao lại.' : 'Lịch sử vận chuyển mẫu', actor_user_id: employees[2].id,
     created_at: stamp(o.created + stateHours[state] * hour) }));
+  let remDiscount = discount;
   lines.forEach(({ v, qty }, i) => {
     const lineId = `${oid}-i${i}`;
     const reservationId = `${oid}-r${i}`;
+    const lineGross = v.price_cents * qty;
+    const lineDiscount = discount <= 0 || subtotal <= 0
+      ? 0
+      : i === lines.length - 1
+        ? Math.min(lineGross, remDiscount)
+        : Math.min(lineGross, Math.floor((lineGross * discount) / subtotal));
+    remDiscount -= lineDiscount;
     const stock = inventory.get(v.id);
     if (shipped) stock.onHand -= qty;
     else if (!cancelled) stock.reserved += qty;
     insert('order_items', { id: lineId, order_id: oid, variant_id: v.id, sku: v.sku, product_name: v.name,
       variant_name: `${v.color} / ${v.size}`, image_url: v.image_url, quantity: qty,
-      unit_price_cents: v.price_cents, total_cents: v.price_cents * qty, created_at: stamp(o.created) });
+      unit_price_cents: v.price_cents, discount_cents: lineDiscount, total_cents: lineGross - lineDiscount, created_at: stamp(o.created) });
     insert('inventory_reservations', { id: reservationId, inventory_item_id: stock.id, order_id: oid, quantity: qty,
       status: shipped ? 'consumed' : cancelled ? 'released' : 'active',
       expires_at: stamp(o.created + (pending ? 2 * hour : 30 * day)),
       released_at: shipped ? stamp(o.created + stateHours.shipped * hour) : cancelled ? stamp(finished) : null, created_at: stamp(o.created) });
-    insert('fulfillment_items', { id: `${fid}-i${i}`, fulfillment_id: fid, order_item_id: lineId, reservation_id: reservationId, quantity: qty, created_at: stamp(o.created) });
+    const fItemStatus = cancelled ? 'cancelled' : fulfillmentState === 'returned' ? 'returned' : fulfillmentState === 'delivered' ? 'delivered' : shipped ? 'shipped' : 'pending';
+    insert('fulfillment_items', {
+      id: `${fid}-i${i}`, fulfillment_id: fid, order_item_id: lineId, reservation_id: reservationId, quantity: qty,
+      delivered_quantity: fulfillmentState === 'delivered' ? qty : 0,
+      returned_quantity: fulfillmentState === 'returned' ? qty : 0,
+      item_status: fItemStatus,
+      created_at: stamp(o.created)
+    });
     insert('inventory_movements', { id: `${oid}-m${i}`, inventory_item_id: stock.id, type: shipped ? 'sale' : cancelled ? 'release' : 'reservation',
       quantity_delta: shipped ? -qty : 0, balance_after: stock.onHand, reference_type: 'fulfillment', reference_id: fid,
       reason: shipped ? 'Xuất hàng theo đơn mẫu' : cancelled ? 'Giải phóng tồn đơn hủy' : 'Giữ hàng cho đơn mẫu',
       idempotency_key: `${oid}-m${i}`, actor_user_id: employees[2].id, created_at: stamp(o.created + (shipped ? stateHours.shipped * hour : cancelled ? stateHours.cancelled * hour : 0)) });
   });
   if (discounted) insert('order_promotions', { id: `${oid}-promo`, order_id: oid, promotion_id: 'demo-v1-promo-welcome',
-    coupon_id: 'demo-v1-coupon-welcome', name_snapshot: 'Ưu đãi khách hàng mới (DEMO10)', discount_cents: discount, created_at: stamp(o.created) });
+    coupon_id: 'demo-v1-coupon-welcome', name_snapshot: 'Ưu đãi khách hàng mới (DEMO10)', discount_cents: discount,
+    status: cancelled ? 'released' : pending ? 'reserved' : 'committed', created_at: stamp(o.created) });
+}
+
+// Seed 3 authentic verified-buyer reviews on delivered orders
+const reviewComments = [
+  [5, 'Vải linen đứng phom, mặc rất thoáng nhẹ', 'Mình mặc đi làm cả ngày vẫn giữ form, đường may chỉn chu đúng mô tả.'],
+  [5, 'Chất liệu mềm mát, giao hàng đúng hẹn', 'Màu ngoài thực tế trang nhã, chọn đúng size theo hướng dẫn mặc rất vừa vặn.'],
+  [4, 'Đóng gói kỹ, phom chuẩn', 'Chất vải đẹp, thoáng khí. Chỉ lưu ý nên ủi hơi nhẹ sau khi giặt để giữ nếp.'],
+];
+let seededReviews = 0;
+for (const o of orders) {
+  if (seededReviews >= 3) break;
+  if (o.state === 'delivered') {
+    const line0 = `${id('order', o.n)}-i0`;
+    const itemVariant = statements.find((s) => s.includes(`VALUES ('${line0}'`));
+    if (!itemVariant) continue;
+    const match = itemVariant.match(/'([^']+)'/g);
+    const variantId = match ? match[3].replaceAll("'", '') : null;
+    const variantObj = variants.find((v) => v.id === variantId);
+    if (!variantObj) continue;
+    const [rating, title, comment] = reviewComments[seededReviews];
+    insert('product_reviews', {
+      id: id('review', seededReviews + 1),
+      product_id: variantObj.product_id,
+      order_id: id('order', o.n),
+      order_item_id: line0,
+      user_id: customers[o.c].id,
+      reviewer_name: customers[o.c].full_name,
+      variant_label: `${variantObj.color} / ${variantObj.size}`,
+      rating,
+      title,
+      comment,
+      status: 'published',
+      created_at: stamp(o.created + 5 * day),
+      updated_at: stamp(o.created + 5 * day),
+    });
+    seededReviews++;
+  }
 }
 
 // Keep stock ledger and reservations reconcilable, including six low-stock cases.

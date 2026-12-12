@@ -9,12 +9,15 @@ import {
   X,
 } from 'lucide-react';
 
+import { CatalogErrorBanner } from '@/components/storefront/catalog-error-banner';
 import { ProductCard } from '@/components/storefront/product-card';
 import { SiteFooter } from '@/components/storefront/site-footer';
 import { SiteHeader } from '@/components/storefront/site-header';
 import { Button } from '@/components/ui/button';
-import type { CatalogProduct } from '@/lib/catalog-data';
-import { listCatalogProductsFromDb } from '@/lib/catalog-repository';
+import {
+  searchCatalogProductsResult,
+  type StorefrontFacets,
+} from '@/lib/catalog-repository';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,26 +30,43 @@ type FilterState = {
   category: string;
   price: string;
   size: string;
+  color: string;
   query: string;
   saleOnly: boolean;
   newOnly: boolean;
+  inStockOnly: boolean;
   sort: string;
+  page: number;
 };
 
-const categories = [
-  ['Tất cả', ''],
-  ['Nữ', 'nu'],
-  ['Nam', 'nam'],
-  ['Phụ kiện', 'phu-kien'],
-];
+function buildFilterUrl(
+  filters: FilterState,
+  overrides: Partial<FilterState> = {},
+) {
+  const next = { ...filters, ...overrides };
+  const qs = new URLSearchParams();
+  if (next.query) qs.set('q', next.query);
+  if (next.category) qs.set('danh-muc', next.category);
+  if (next.price) qs.set('gia', next.price);
+  if (next.size) qs.set('size', next.size);
+  if (next.color) qs.set('mau', next.color);
+  if (next.saleOnly) qs.set('khuyen-mai', 'true');
+  if (next.newOnly) qs.set('moi', 'true');
+  if (next.inStockOnly) qs.set('con-hang', 'true');
+  if (next.sort && next.sort !== 'noi-bat') qs.set('sap-xep', next.sort);
+  if (next.page > 1) qs.set('trang', String(next.page));
+  const query = qs.toString();
+  return query ? `/san-pham?${query}` : '/san-pham';
+}
 
 function FilterPanel({
   filters,
-  products,
+  facets,
 }: {
   filters: FilterState;
-  products: CatalogProduct[];
+  facets: StorefrontFacets;
 }) {
+  const totalCount = facets.categories.reduce((acc, c) => acc + c.count, 0);
   return (
     <form action="/san-pham" className="space-y-7">
       {filters.query ? (
@@ -55,33 +75,38 @@ function FilterPanel({
       <fieldset>
         <legend className="text-sm font-semibold">Danh mục</legend>
         <div className="mt-3 space-y-2.5">
-          {categories.map(([label, value]) => (
+          <label className="flex cursor-pointer items-center gap-3 text-sm">
+            <input
+              type="radio"
+              name="danh-muc"
+              value=""
+              defaultChecked={filters.category === ''}
+              className="size-4 accent-primary"
+            />
+            <span className="flex-1">Tất cả</span>
+            <span className="text-xs text-muted-foreground">{totalCount}</span>
+          </label>
+          {facets.categories.map((cat) => (
             <label
-              key={label}
+              key={cat.slug}
               className="flex cursor-pointer items-center gap-3 text-sm"
             >
               <input
                 type="radio"
                 name="danh-muc"
-                value={value}
-                defaultChecked={filters.category === value}
+                value={cat.slug}
+                defaultChecked={
+                  filters.category === cat.slug || filters.category === cat.name
+                }
                 className="size-4 accent-primary"
               />
-              <span className="flex-1">{label}</span>
-              <span className="text-xs text-muted-foreground">
-                {value
-                  ? products.filter((product) =>
-                      value === 'phu-kien'
-                        ? product.category === 'Phụ kiện'
-                        : product.category.toLowerCase() ===
-                          label.toLowerCase(),
-                    ).length
-                  : products.length}
-              </span>
+              <span className="flex-1">{cat.name}</span>
+              <span className="text-xs text-muted-foreground">{cat.count}</span>
             </label>
           ))}
         </div>
       </fieldset>
+
       <fieldset className="border-t border-border pt-6">
         <legend className="text-sm font-semibold">Khoảng giá</legend>
         <div className="mt-3 space-y-2.5">
@@ -107,29 +132,84 @@ function FilterPanel({
           ))}
         </div>
       </fieldset>
+
       <fieldset className="border-t border-border pt-6">
-        <legend className="text-sm font-semibold">Kích thước</legend>
-        <div className="mt-3 grid grid-cols-4 gap-2">
-          {['S', 'M', 'L', 'One size'].map((size) => (
-            <label key={size}>
+        <legend className="text-sm font-semibold">Kích thước còn hàng</legend>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <label className="col-span-3">
+            <input
+              type="radio"
+              name="size"
+              value=""
+              defaultChecked={filters.size === ''}
+              className="peer sr-only"
+            />
+            <span className="flex h-9 cursor-pointer items-center justify-center rounded-xl border border-border text-xs font-medium peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground">
+              Tất cả kích thước
+            </span>
+          </label>
+          {facets.sizes.map((sz) => (
+            <label key={sz.value}>
               <input
                 type="radio"
                 name="size"
-                value={size}
-                defaultChecked={filters.size === size}
+                value={sz.value}
+                aria-label={`Size ${sz.value}`}
+                defaultChecked={filters.size === sz.value}
                 className="peer sr-only"
               />
-              <span className="flex h-10 cursor-pointer items-center justify-center rounded-xl border border-border text-xs font-semibold peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground">
-                {size === 'One size' ? 'One' : size}
+              <span className="flex h-10 cursor-pointer items-center justify-center gap-1 rounded-xl border border-border px-2 text-xs font-semibold peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground">
+                {sz.value === 'One size' ? 'One' : sz.value} ({sz.count})
               </span>
             </label>
           ))}
         </div>
       </fieldset>
+
+      {facets.colors.length ? (
+        <fieldset className="border-t border-border pt-6">
+          <legend className="text-sm font-semibold">Màu sắc</legend>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <label>
+              <input
+                type="radio"
+                name="mau"
+                value=""
+                defaultChecked={filters.color === ''}
+                className="peer sr-only"
+              />
+              <span className="inline-flex cursor-pointer items-center rounded-full border border-border px-3 py-1.5 text-xs peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground">
+                Tất cả
+              </span>
+            </label>
+            {facets.colors.map((clr) => (
+              <label key={clr.name}>
+                <input
+                  type="radio"
+                  name="mau"
+                  value={clr.name}
+                  defaultChecked={
+                    filters.color.toLowerCase() === clr.name.toLowerCase()
+                  }
+                  className="peer sr-only"
+                />
+                <span className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 py-1.5 text-xs peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground">
+                  <span
+                    className="size-3 rounded-full border border-black/15"
+                    style={{ backgroundColor: clr.hex }}
+                  />
+                  {clr.name}
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ) : null}
+
       <fieldset className="space-y-3 border-t border-border pt-6">
         <legend className="sr-only">Thuộc tính</legend>
         <label className="flex cursor-pointer items-center justify-between text-sm">
-          <span>Chỉ sản phẩm mới</span>
+          <span>Hàng mới (30 ngày qua)</span>
           <input
             type="checkbox"
             name="moi"
@@ -145,6 +225,16 @@ function FilterPanel({
             name="khuyen-mai"
             value="true"
             defaultChecked={filters.saleOnly}
+            className="size-4 accent-primary"
+          />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between text-sm">
+          <span>Chỉ hiện còn hàng</span>
+          <input
+            type="checkbox"
+            name="con-hang"
+            value="true"
+            defaultChecked={filters.inStockOnly}
             className="size-4 accent-primary"
           />
         </label>
@@ -167,76 +257,85 @@ function FilterPanel({
   );
 }
 
-function productPrice(product: CatalogProduct) {
-  return product.variants[0]?.priceCents ?? 0;
-}
-
 export default async function ProductsPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const catalogProducts = await listCatalogProductsFromDb();
   const getParam = (key: string) =>
     typeof params[key] === 'string' ? params[key] : '';
+  const pageParsed = Number(getParam('trang'));
   const filters: FilterState = {
     category: getParam('danh-muc'),
     price: getParam('gia'),
     size: getParam('size'),
+    color: getParam('mau'),
     query: getParam('q').trim(),
     saleOnly: getParam('khuyen-mai') === 'true',
     newOnly: getParam('moi') === 'true',
+    inStockOnly: getParam('con-hang') === 'true',
     sort: getParam('sap-xep') || 'noi-bat',
+    page: Number.isFinite(pageParsed) && pageParsed > 0 ? pageParsed : 1,
   };
-  const categoryMap: Record<string, CatalogProduct['category']> = {
-    nu: 'Nữ',
-    nam: 'Nam',
-    'phu-kien': 'Phụ kiện',
-  };
-  const category = categoryMap[filters.category];
-  const normalizedQuery = filters.query.toLocaleLowerCase('vi');
 
-  const products = catalogProducts
-    .filter((product) => {
-      const price = productPrice(product);
-      if (category && product.category !== category) return false;
-      if (filters.saleOnly && !product.variants[0]?.compareAtPriceCents)
-        return false;
-      if (filters.newOnly && !product.featured) return false;
-      if (
-        filters.size &&
-        !product.variants.some(
-          (variant) => variant.size === filters.size && variant.available > 0,
-        )
-      )
-        return false;
-      if (filters.price === 'duoi-800' && price >= 800_000) return false;
-      if (
-        filters.price === '800-1200' &&
-        (price < 800_000 || price > 1_200_000)
-      )
-        return false;
-      if (filters.price === 'tren-1200' && price <= 1_200_000) return false;
-      if (
-        normalizedQuery &&
-        ![product.name, product.subtitle, product.material, product.category]
-          .join(' ')
-          .toLocaleLowerCase('vi')
-          .includes(normalizedQuery)
-      )
-        return false;
-      return true;
-    })
-    .sort((a, b) => {
-      if (filters.sort === 'gia-tang') return productPrice(a) - productPrice(b);
-      if (filters.sort === 'gia-giam') return productPrice(b) - productPrice(a);
-      if (filters.sort === 'danh-gia') return b.rating - a.rating;
-      return Number(b.featured) - Number(a.featured);
-    });
+  let minPrice: number | undefined;
+  let maxPrice: number | undefined;
+  if (filters.price === 'duoi-800') maxPrice = 799_999;
+  else if (filters.price === '800-1200') {
+    minPrice = 800_000;
+    maxPrice = 1_200_000;
+  } else if (filters.price === 'tren-1200') {
+    minPrice = 1_200_001;
+  }
+
+  const sortMap: Record<string, string> = {
+    'moi-nhat': 'newest',
+    'noi-bat': 'featured',
+    'gia-tang': 'price_asc',
+    'gia-giam': 'price_desc',
+    'danh-gia': 'rating_desc',
+  };
+
+  const pageSize = 12;
+  const result = await searchCatalogProductsResult({
+    q: filters.query || undefined,
+    category: filters.category || undefined,
+    size: filters.size || undefined,
+    color: filters.color || undefined,
+    minPrice,
+    maxPrice,
+    saleOnly: filters.saleOnly,
+    newOnly: filters.newOnly,
+    inStockOnly: filters.inStockOnly,
+    sort: sortMap[filters.sort] ?? 'featured',
+    page: filters.page,
+    pageSize,
+  });
+
+  if (!result.ok) {
+    return (
+      <main className="min-h-screen bg-background">
+        <SiteHeader />
+        <div className="mx-auto max-w-[1040px] px-4 py-16 sm:px-8">
+          <CatalogErrorBanner
+            title="Tạm thời không tải được danh mục sản phẩm"
+            message={`${result.error} Hệ thống không hiển thị danh mục mẫu để đảm bảo chính xác giá bán và tồn kho.`}
+          />
+        </div>
+        <SiteFooter />
+      </main>
+    );
+  }
+
+  const { items: products, total, facets } = result.data;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const selectedCategory = facets.categories.find(
+    (c) => c.slug === filters.category || c.name === filters.category,
+  );
 
   const activeLabels = [
-    category,
+    selectedCategory?.name,
     filters.query ? `“${filters.query}”` : '',
     filters.price === 'duoi-800'
       ? 'Dưới 800K'
@@ -246,13 +345,15 @@ export default async function ProductsPage({
           ? 'Trên 1,2 triệu'
           : '',
     filters.size ? `Size ${filters.size}` : '',
+    filters.color ? `Màu ${filters.color}` : '',
     filters.newOnly ? 'Hàng mới' : '',
     filters.saleOnly ? 'Đang ưu đãi' : '',
+    filters.inStockOnly ? 'Còn hàng' : '',
   ].filter(Boolean);
 
   const title = filters.query
     ? `Kết quả cho “${filters.query}”`
-    : (category ??
+    : (selectedCategory?.name ??
       (filters.saleOnly
         ? 'Ưu đãi'
         : filters.newOnly
@@ -280,8 +381,9 @@ export default async function ProductsPage({
                 {title}
               </h1>
               <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground sm:text-base">
-                Thiết kế tối giản, chất liệu rõ ràng và phom dáng được cân chỉnh
-                cho người Việt. Lọc theo nhu cầu để tìm đúng món đồ nhanh hơn.
+                Thiết kế tối giản, chất liệu rõ ràng và tồn kho cập nhật theo
+                thời gian thực. Bộ lọc chỉ trả về sản phẩm có phiên bản đáp ứng
+                đồng thời các điều kiện bạn chọn.
               </p>
             </div>
             <form
@@ -296,9 +398,12 @@ export default async function ProductsPage({
                 id="catalog-search"
                 name="q"
                 defaultValue={filters.query}
-                placeholder="Tìm theo tên hoặc chất liệu"
+                placeholder="Tìm theo tên, màu, chất liệu hoặc SKU"
                 className="min-w-0 flex-1 bg-transparent px-3 text-sm outline-none"
               />
+              {filters.category ? (
+                <input type="hidden" name="danh-muc" value={filters.category} />
+              ) : null}
               <button
                 type="submit"
                 className="text-xs font-semibold text-accent"
@@ -312,18 +417,27 @@ export default async function ProductsPage({
 
       <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-8 lg:px-12">
         <div className="flex flex-wrap items-center gap-2 border-b border-border pb-5">
-          {categories.map(([label, value]) => (
+          <Link
+            href={buildFilterUrl(filters, { category: '', page: 1 })}
+            className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${!filters.category ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-secondary/70'}`}
+          >
+            Tất cả
+          </Link>
+          {facets.categories.map((cat) => (
             <Link
-              key={label}
-              href={value ? `/san-pham?danh-muc=${value}` : '/san-pham'}
-              className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${filters.category === value && !filters.query ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-secondary/70'}`}
+              key={cat.slug}
+              href={buildFilterUrl(filters, { category: cat.slug, page: 1 })}
+              className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${filters.category === cat.slug || filters.category === cat.name ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-secondary/70'}`}
             >
-              {label}
+              {cat.name} ({cat.count})
             </Link>
           ))}
           <Link
-            href="/san-pham?moi=true"
-            className="flex items-center gap-1.5 rounded-full bg-accent/10 px-4 py-2 text-sm font-medium text-accent"
+            href={buildFilterUrl(filters, {
+              newOnly: !filters.newOnly,
+              page: 1,
+            })}
+            className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition-colors ${filters.newOnly ? 'bg-accent text-accent-foreground' : 'bg-accent/10 text-accent'}`}
           >
             <Sparkles className="size-3.5" /> Hàng mới
           </Link>
@@ -339,7 +453,7 @@ export default async function ProductsPage({
             </span>
           </summary>
           <div className="mt-6 border-t border-border pt-5">
-            <FilterPanel filters={filters} products={catalogProducts} />
+            <FilterPanel filters={filters} facets={facets} />
           </div>
         </details>
 
@@ -359,7 +473,7 @@ export default async function ProductsPage({
                   </Link>
                 ) : null}
               </div>
-              <FilterPanel filters={filters} products={catalogProducts} />
+              <FilterPanel filters={filters} facets={facets} />
             </div>
           </aside>
 
@@ -367,7 +481,7 @@ export default async function ProductsPage({
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-sm">
-                  <strong>{products.length}</strong>{' '}
+                  <strong>{total}</strong>{' '}
                   <span className="text-muted-foreground">
                     sản phẩm phù hợp
                   </span>
@@ -405,11 +519,17 @@ export default async function ProductsPage({
                 {filters.size ? (
                   <input type="hidden" name="size" value={filters.size} />
                 ) : null}
+                {filters.color ? (
+                  <input type="hidden" name="mau" value={filters.color} />
+                ) : null}
                 {filters.saleOnly ? (
                   <input type="hidden" name="khuyen-mai" value="true" />
                 ) : null}
                 {filters.newOnly ? (
                   <input type="hidden" name="moi" value="true" />
+                ) : null}
+                {filters.inStockOnly ? (
+                  <input type="hidden" name="con-hang" value="true" />
                 ) : null}
                 <label htmlFor="sort" className="text-muted-foreground">
                   Sắp xếp
@@ -421,6 +541,7 @@ export default async function ProductsPage({
                   className="h-10 rounded-full border border-border bg-card px-3 outline-none"
                 >
                   <option value="noi-bat">Nổi bật</option>
+                  <option value="moi-nhat">Mới nhất</option>
                   <option value="danh-gia">Đánh giá cao</option>
                   <option value="gia-tang">Giá tăng dần</option>
                   <option value="gia-giam">Giá giảm dần</option>
@@ -437,27 +558,44 @@ export default async function ProductsPage({
             </div>
 
             {products.length ? (
-              <div className="mt-7 grid grid-cols-2 gap-x-4 gap-y-10 md:grid-cols-3 xl:gap-x-6">
-                {products.map((product) => (
-                  <ProductCard key={product.id} product={product} />
-                ))}
-              </div>
+              <>
+                <div className="mt-7 grid grid-cols-2 gap-x-4 gap-y-10 md:grid-cols-3 xl:gap-x-6">
+                  {products.map((product) => (
+                    <ProductCard key={product.id} product={product} />
+                  ))}
+                </div>
+                {totalPages > 1 ? (
+                  <div className="mt-10 flex items-center justify-center gap-2">
+                    {Array.from({ length: totalPages }).map((_, idx) => {
+                      const p = idx + 1;
+                      return (
+                        <Link
+                          key={p}
+                          href={buildFilterUrl(filters, { page: p })}
+                          className={`flex size-10 items-center justify-center rounded-full border text-sm font-semibold ${p === filters.page ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card hover:bg-secondary'}`}
+                        >
+                          {p}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </>
             ) : (
               <div className="mt-7 rounded-[2rem] border border-dashed border-border bg-card px-6 py-20 text-center">
                 <PackageSearch className="mx-auto size-10 text-muted-foreground" />
                 <h2 className="mt-5 font-heading text-3xl font-semibold">
                   Chưa tìm thấy thiết kế phù hợp
                 </h2>
-                <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-                  Hãy thử bỏ bớt một bộ lọc hoặc tìm bằng từ khóa rộng hơn như
-                  “linen”, “áo” hay “quần”.
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Không có phiên bản nào đáp ứng đồng thời các tiêu chí bạn vừa chọn.
                 </p>
                 <Button
                   nativeButton={false}
                   className="mt-6 rounded-full"
                   render={<Link href="/san-pham" />}
                 >
-                  Xem tất cả sản phẩm
+                  Xem toàn bộ sản phẩm
                 </Button>
               </div>
             )}

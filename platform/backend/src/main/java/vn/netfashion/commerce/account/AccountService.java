@@ -106,8 +106,8 @@ public class AccountService {
     public void ensure(AuthPrincipal principal) {
         if (principal == null) throw new ApiException(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED", "Bạn cần đăng nhập.");
         jdbc.sql("""
-            insert into users(id,email,full_name,status,last_login_at)
-            values(:id,:email,:name,'active',now()) on conflict(id) do nothing
+            insert into users(id,email,full_name,status,email_verified_at,last_login_at)
+            values(:id,:email,:name,'active',now(),now()) on conflict(id) do nothing
             """).params(Map.of("id", principal.id(), "email", principal.email(), "name", principal.fullName())).update();
         for (String role : principal.roles()) {
             jdbc.sql("""

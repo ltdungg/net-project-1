@@ -5,11 +5,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import vn.netfashion.commerce.auth.AuthPrincipal;
 import vn.netfashion.commerce.catalog.CatalogService;
 import vn.netfashion.commerce.common.Maps;
+import vn.netfashion.commerce.settings.StoreSettingsService;
 
 @Service
 public class ShopperAiService {
@@ -17,12 +20,25 @@ public class ShopperAiService {
     private final JdbcClient jdbc;
     private final RecommendationEngine engine;
     private final AiModelClient model;
+    private final ObjectProvider<StoreSettingsService> settingsProvider;
 
     public ShopperAiService(CatalogService catalog, JdbcClient jdbc, RecommendationEngine engine, AiModelClient model) {
+        this(catalog, jdbc, engine, model, null);
+    }
+
+    @Autowired
+    public ShopperAiService(
+        CatalogService catalog,
+        JdbcClient jdbc,
+        RecommendationEngine engine,
+        AiModelClient model,
+        ObjectProvider<StoreSettingsService> settingsProvider
+    ) {
         this.catalog = catalog;
         this.jdbc = jdbc;
         this.engine = engine;
         this.model = model;
+        this.settingsProvider = settingsProvider;
     }
 
     public List<RecommendationEngine.Recommendation> recommend(String slug, List<String> recent, List<String> favorites,
@@ -54,23 +70,32 @@ public class ShopperAiService {
         String query = String.join(". ", request.previousQuestions()) + ". " + request.message();
         var items = recommend(request.currentSlug(), request.recentIds(), request.favoriteIds(), actor, cartToken, query, 4);
         String normalized = RecommendationEngine.normalize(request.message());
+        StoreSettingsService.StoreSettings store = settingsProvider != null && settingsProvider.getIfAvailable() != null
+            ? settingsProvider.getIfAvailable().current()
+            : StoreSettingsService.StoreSettings.defaults();
+        String etaText = store.standardEtaMinDays() + "–" + store.standardEtaMaxDays() + " ngày";
+        String freeShipText = String.format(java.util.Locale.forLanguageTag("vi-VN"), "%,dđ", store.freeShippingThresholdCents()).replace(',', '.');
+        String policyCopy = "Giao dự kiến " + etaText + ", miễn phí giao hàng tiêu chuẩn từ " + freeShipText
+            + ". Đổi size/trả hàng trong " + store.returnWindowDays() + " ngày (" + store.returnPolicySummary() + "). Hotline: "
+            + store.hotline() + ".";
+
         String answer;
         if (normalized.contains("chon size") || normalized.contains("size nao") || normalized.contains("tu van size") || normalized.contains("so do")) {
-            answer = "Bạn có thể đối chiếu số đo ngực, eo và hông với bảng size của NÉT. Mình chưa đủ thông tin để chốt size cho bạn. Hãy cho biết sản phẩm và số đo, hoặc mở Hướng dẫn chọn size. Size còn hàng được ghi trên từng sản phẩm.";
+            answer = "Bạn có thể đối chiếu số đo ngực, eo và hông với bảng size của " + store.storeName() + ". Mình chưa đủ thông tin để chốt size cho bạn. Hãy cho biết sản phẩm và số đo, hoặc mở Hướng dẫn chọn size. Size còn hàng được ghi trên từng sản phẩm.";
         } else if (normalized.contains("giao hang") || normalized.contains("doi tra") || normalized.contains("doi size") || normalized.contains("phi ship")) {
-            answer = "NÉT dự kiến giao hàng trong 2–5 ngày và hỗ trợ đổi size trong 30 ngày với sản phẩm còn nguyên tem, chưa qua sử dụng. Phí giao hàng và ưu đãi chính xác được hiển thị trong giỏ hàng trước khi thanh toán.";
+            answer = store.storeName() + " dự kiến giao hàng trong " + etaText + " (miễn phí tiêu chuẩn từ " + freeShipText + ") và hỗ trợ đổi size trong " + store.returnWindowDays() + " ngày với sản phẩm còn nguyên tem, chưa qua sử dụng. Phí giao hàng và ưu đãi chính xác được hiển thị trong giỏ hàng và trang thanh toán.";
         } else if (items.isEmpty()) {
             answer = "Mình chưa tìm thấy sản phẩm còn hàng phù hợp với loại, ngân sách và size bạn yêu cầu. Bạn có thể đổi loại sản phẩm, size hoặc ngân sách để mình tìm lại.";
         } else {
-            answer = "Mình đã chọn các thiết kế bên dưới từ sản phẩm còn hàng tại NÉT. Bạn có thể cho biết dịp mặc, chất liệu, size và ngân sách (ví dụ: áo nữ dưới 800k, size M) để mình tư vấn sát hơn.";
+            answer = "Mình đã chọn các thiết kế bên dưới từ sản phẩm còn hàng tại " + store.storeName() + ". Bạn có thể cho biết dịp mặc, chất liệu, size và ngân sách (ví dụ: áo nữ dưới 800k, size M) để mình tư vấn sát hơn.";
         }
-        var generated = model.generate("You are NÉT's shopping assistant. Use only supplied products and store policies. "
+        var generated = model.generate("You are " + store.storeName() + "'s shopping assistant. Use only supplied products and store policies. "
             + "Never invent products, discounts, stock, prices, size measurements, or delivery guarantees. "
             + "Ask a short follow-up if needs are unclear. Never claim access to orders or admin data. "
             + "Do not repeat personal/contact/payment information from questions. Product cards below are authoritative; do not quote numeric prices in prose. "
             + "Limit answer to 100 Vietnamese words.",
             Maps.of("question", request.message(), "previousQuestions", request.previousQuestions(), "products", items,
-                "policies", "Giao dự kiến 2–5 ngày. Đổi size 30 ngày nếu còn nguyên tem, chưa sử dụng. Phí cuối cùng xem giỏ hàng. Bảng size: /huong-dan-chon-size.",
+                "policies", policyCopy + " Bảng size: /huong-dan-chon-size.",
                 "fallbackAnswer", answer), AiModelClient.schema(Map.of("answer", AiModelClient.text())));
         boolean valid = generated.filter(n -> n.path("answer").isString() && !n.path("answer").asText().isBlank()
             && n.path("answer").asText().length() <= 2000).isPresent();

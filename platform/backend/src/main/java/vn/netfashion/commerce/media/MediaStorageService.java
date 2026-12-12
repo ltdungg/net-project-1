@@ -71,6 +71,15 @@ public class MediaStorageService {
         }
     }
 
+    public void deleteIfExists(String key) {
+        if (key == null || key.isBlank() || !key.startsWith("products/")) return;
+        try {
+            Files.deleteIfExists(resolve(key));
+        } catch (Exception ignored) {
+            // Best-effort cleanup; database row deletion remains authoritative.
+        }
+    }
+
     private Path resolve(String key) {
         if (key == null || key.isBlank() || key.indexOf('\0') >= 0) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ASSET_KEY", "Đường dẫn tệp không hợp lệ.");
         Path target = root.resolve(key.replace('\\', '/')).normalize();

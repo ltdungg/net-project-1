@@ -20,7 +20,7 @@ COPY --from=build --chown=appuser:appuser /app/dist ./dist
 COPY --from=build --chown=appuser:appuser /app/drizzle ./drizzle
 COPY --from=build --chown=appuser:appuser /app/wrangler.local.jsonc ./wrangler.local.jsonc
 COPY --chown=appuser:appuser --chmod=755 docker-entrypoint.sh ./docker-entrypoint.sh
-RUN mkdir -p /app/.wrangler && chown appuser:appuser /app /app/.wrangler
+RUN sed -i 's/\r$//' ./docker-entrypoint.sh && mkdir -p /app/.wrangler && chown appuser:appuser /app /app/.wrangler
 USER appuser
 EXPOSE 8787
 HEALTHCHECK --interval=20s --timeout=5s --start-period=25s --retries=5 \

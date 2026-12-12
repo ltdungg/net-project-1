@@ -5,6 +5,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.Map;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -28,11 +31,33 @@ public class AdminOrderController {
 
     @GetMapping
     ApiEnvelope<Map<String, Object>> list(
+        @RequestParam(required = false) String q,
+        @RequestParam(required = false) String search,
         @RequestParam(required = false) String status,
-        @RequestParam(defaultValue = "50") int limit,
+        @RequestParam(required = false) String paymentStatus,
+        @RequestParam(required = false) String from,
+        @RequestParam(required = false) String to,
+        @RequestParam(defaultValue = "25") int limit,
         @RequestParam(defaultValue = "0") int offset
     ) {
-        return ApiEnvelope.ok(orders.list(status, limit, offset));
+        String effectiveQ = q != null && !q.isBlank() ? q : search;
+        return ApiEnvelope.ok(orders.list(effectiveQ, status, paymentStatus, from, to, limit, offset));
+    }
+
+    @GetMapping(value = "/export", produces = "text/csv;charset=UTF-8")
+    ResponseEntity<byte[]> exportCsv(
+        @RequestParam(required = false) String q,
+        @RequestParam(required = false) String search,
+        @RequestParam(required = false) String status,
+        @RequestParam(required = false) String paymentStatus,
+        @RequestParam(required = false) String from,
+        @RequestParam(required = false) String to
+    ) {
+        String effectiveQ = q != null && !q.isBlank() ? q : search;
+        return ResponseEntity.ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=net-orders.csv")
+            .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+            .body(orders.exportCsv(effectiveQ, status, paymentStatus, from, to));
     }
 
     @GetMapping("/{id}")

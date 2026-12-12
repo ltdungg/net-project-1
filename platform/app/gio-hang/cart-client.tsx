@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
+  AlertTriangle,
   CheckCircle2,
   Gift,
   LoaderCircle,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Trash2,
   Truck,
   X,
@@ -30,15 +32,27 @@ type CartItem = {
   variantId: string;
   quantity: number;
   unitPriceCents: number;
+  addedUnitPriceCents?: number;
+  priceChanged?: boolean;
+  priceDeltaCents?: number;
   lineTotalCents: number;
+  availableQuantity?: number;
+  itemStatus?: 'valid' | 'discontinued' | 'out_of_stock' | 'insufficient_stock' | 'price_changed';
+  canCheckout?: boolean;
+  issues?: string[];
   product: CatalogProduct | null;
-  variant: CatalogVariant | null;
+  variant: (CatalogVariant & { available?: number }) | null;
 };
 
 type Cart = {
   id: string | null;
   items: CartItem[];
   itemCount: number;
+  validItemCount?: number;
+  issueItemCount?: number;
+  hasBlockingIssues?: boolean;
+  canCheckout?: boolean;
+  freeShippingThresholdCents?: number;
   subtotalCents: number;
   discountCents: number;
   shippingCents: number;
@@ -59,6 +73,8 @@ type Cart = {
 export function CartClient() {
   const [cart, setCart] = useState<Cart | null>(null);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [voucherCode, setVoucherCode] = useState('');
   const [voucherState, setVoucherState] = useState<'idle' | 'loading'>('idle');
   const [voucherError, setVoucherError] = useState('');
@@ -101,19 +117,72 @@ export function CartClient() {
 
   async function change(item: CartItem, quantity: number) {
     if (quantity < 1) return;
-    await commerceRaw(`/cart/items/${item.id}`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ quantity }),
-    });
-    await load();
-    window.dispatchEvent(new Event('net:cart-changed'));
+    setBusyId(item.id);
+    setActionError('');
+    try {
+      const response = await commerceRaw(`/cart/items/${item.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ quantity }),
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        setActionError(payload.error?.message ?? 'Không thể cập nhật số lượng.');
+      }
+      await load();
+      window.dispatchEvent(new Event('net:cart-changed'));
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function remove(item: CartItem) {
-    await commerceRaw(`/cart/items/${item.id}`, { method: 'DELETE' });
-    await load();
-    window.dispatchEvent(new Event('net:cart-changed'));
+    setBusyId(item.id);
+    setActionError('');
+    try {
+      await commerceRaw(`/cart/items/${item.id}`, { method: 'DELETE' });
+      await load();
+      window.dispatchEvent(new Event('net:cart-changed'));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function acceptPrice(item: CartItem) {
+    setBusyId(item.id);
+    setActionError('');
+    try {
+      const response = await commerceRaw(`/cart/items/${item.id}/accept-price`, {
+        method: 'POST',
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        setActionError(payload.error?.message ?? 'Không thể xác nhận giá mới.');
+      }
+      await load();
+      window.dispatchEvent(new Event('net:cart-changed'));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function cleanupCart() {
+    setBusyId('__cleanup__');
+    setActionError('');
+    try {
+      const response = await commerceRaw('/cart/cleanup', { method: 'POST' });
+      if (!response.ok) {
+        setActionError('Không thể dọn các mục lỗi trong giỏ.');
+      }
+      await load();
+      window.dispatchEvent(new Event('net:cart-changed'));
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function applyVoucher() {
@@ -179,12 +248,49 @@ export function CartClient() {
     );
   }
 
+  const threshold = cart.freeShippingThresholdCents && cart.freeShippingThresholdCents > 0
+    ? cart.freeShippingThresholdCents
+    : 799_000;
   const shipping = cart.shippingCents;
-  const freeShippingRemaining = Math.max(0, 799_000 - cart.subtotalCents);
-  const shippingProgress = Math.min(100, (cart.subtotalCents / 799_000) * 100);
+  const freeShippingRemaining = Math.max(0, threshold - cart.subtotalCents);
+  const shippingProgress = Math.min(100, (cart.subtotalCents / threshold) * 100);
+  const issueCount = cart.issueItemCount ?? 0;
+  const hasBlockingIssues = Boolean(cart.hasBlockingIssues);
+  const canCheckout = cart.canCheckout ?? (!hasBlockingIssues && cart.items.length > 0);
   return (
     <div className="grid gap-10 lg:grid-cols-[1fr_380px]">
       <section>
+        {actionError ? (
+          <div role="alert" className="mb-4 rounded-2xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+            {actionError}
+          </div>
+        ) : null}
+        {issueCount > 0 ? (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" />
+              <div>
+                <p className="font-semibold">
+                  Có {issueCount} sản phẩm cần kiểm tra lại trước khi thanh toán
+                </p>
+                <p className="mt-0.5 text-xs text-amber-900">
+                  Các sản phẩm hợp lệ khác vẫn được giữ nguyên. Bạn có thể xử lý từng dòng hoặc dọn tự động các mục lỗi.
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busyId === '__cleanup__'}
+              onClick={() => void cleanupCart()}
+              className="rounded-full border-amber-400 bg-card text-amber-950 hover:bg-amber-100"
+            >
+              {busyId === '__cleanup__' ? <LoaderCircle className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+              Xử lý tất cả mục lỗi
+            </Button>
+          </div>
+        ) : null}
         <div className="mb-5 rounded-2xl bg-secondary/70 p-5">
           <div className="flex items-center gap-3 text-sm">
             <span className="flex size-9 items-center justify-center rounded-full bg-card">
@@ -206,71 +312,141 @@ export function CartClient() {
           </div>
         </div>
         <div className="space-y-4">
-          {cart.items.map((item) => (
-            <article
-              key={item.id}
-              className="grid grid-cols-[112px_1fr] gap-5 rounded-2xl border border-border bg-card p-4 sm:grid-cols-[144px_1fr]"
-            >
-              {item.product ? (
-                <ProductImage
-                  position={item.product.atlasPosition}
-                  alt={item.product.imageAlt}
-                  src={item.product.atlasImage}
-                  backgroundSize={item.product.atlasSize}
-                  className="aspect-[4/5] rounded-xl"
-                />
-              ) : (
-                <div className="aspect-[4/5] rounded-xl bg-secondary" />
-              )}
-              <div className="flex min-w-0 flex-col justify-between py-1">
-                <div>
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <h2 className="font-heading text-xl font-semibold">
-                        {item.product?.name ?? 'Sản phẩm'}
-                      </h2>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {item.variant
-                          ? `${item.variant.color} · Size ${item.variant.size}`
-                          : ''}
-                      </p>
+          {cart.items.map((item) => {
+            const status = item.itemStatus ?? 'valid';
+            const blocked = status === 'discontinued' || status === 'out_of_stock' || status === 'insufficient_stock';
+            const availableQty = item.availableQuantity ?? item.variant?.available ?? 0;
+            const slugHref = item.product?.slug ? `/san-pham/${item.product.slug}` : '/san-pham';
+            return (
+              <article
+                key={item.id}
+                className={`grid grid-cols-[112px_1fr] gap-5 rounded-2xl border p-4 sm:grid-cols-[144px_1fr] ${
+                  blocked
+                    ? 'border-destructive/30 bg-destructive/5'
+                    : status === 'price_changed'
+                      ? 'border-amber-300 bg-amber-50/40'
+                      : 'border-border bg-card'
+                }`}
+              >
+                {item.product ? (
+                  <ProductImage
+                    position={item.product.atlasPosition}
+                    alt={item.product.imageAlt}
+                    src={item.product.atlasImage}
+                    backgroundSize={item.product.atlasSize}
+                    className="aspect-[4/5] rounded-xl"
+                  />
+                ) : (
+                  <div className="aspect-[4/5] rounded-xl bg-secondary" />
+                )}
+                <div className="flex min-w-0 flex-col justify-between py-1">
+                  <div>
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <Link href={slugHref} className="font-heading text-xl font-semibold hover:text-accent">
+                          {item.product?.name ?? 'Sản phẩm'}
+                        </Link>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          {item.variant
+                            ? `${item.variant.color} · Size ${item.variant.size}`
+                            : ''}
+                          {item.variant?.sku ? ` · ${item.variant.sku}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => void remove(item)}
+                        disabled={busyId === item.id}
+                        aria-label="Xóa khỏi giỏ"
+                      >
+                        <Trash2 className="size-4 text-muted-foreground hover:text-destructive" />
+                      </button>
                     </div>
-                    <button
-                      onClick={() => remove(item)}
-                      aria-label="Xóa khỏi giỏ"
-                    >
-                      <Trash2 className="size-4 text-muted-foreground hover:text-destructive" />
-                    </button>
+                    <div className="mt-3 flex flex-wrap items-baseline gap-2">
+                      <p className="font-semibold">
+                        {formatVnd(item.unitPriceCents)}
+                      </p>
+                      {item.priceChanged && item.addedUnitPriceCents ? (
+                        <span className="text-xs text-muted-foreground line-through">
+                          {formatVnd(item.addedUnitPriceCents)}
+                        </span>
+                      ) : null}
+                    </div>
+                    {status !== 'valid' && item.issues?.length ? (
+                      <div className={`mt-3 rounded-xl border px-3 py-2 text-xs ${
+                        blocked
+                          ? 'border-destructive/30 bg-background text-destructive'
+                          : 'border-amber-300 bg-background text-amber-950'
+                      }`}>
+                        <p className="font-medium">{item.issues[0]}</p>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {status === 'insufficient_stock' && availableQty > 0 ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={busyId === item.id}
+                              onClick={() => void change(item, Math.min(10, availableQty))}
+                              className="h-7 rounded-full text-xs"
+                            >
+                              Giảm về tối đa ({Math.min(10, availableQty)})
+                            </Button>
+                          ) : null}
+                          {status === 'price_changed' ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={busyId === item.id}
+                              onClick={() => void acceptPrice(item)}
+                              className="h-7 rounded-full text-xs"
+                            >
+                              Xác nhận giá mới
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={busyId === item.id}
+                            onClick={() => void remove(item)}
+                            className="h-7 rounded-full text-xs text-destructive hover:text-destructive"
+                          >
+                            Xóa dòng này
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
-                  <p className="mt-3 font-semibold">
-                    {formatVnd(item.unitPriceCents)}
-                  </p>
-                </div>
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex h-10 items-center rounded-full border border-border">
-                    <button
-                      onClick={() => change(item, item.quantity - 1)}
-                      className="flex size-9 items-center justify-center"
-                      aria-label="Giảm"
-                    >
-                      <Minus className="size-3.5" />
-                    </button>
-                    <span className="w-7 text-center text-sm">
-                      {item.quantity}
-                    </span>
-                    <button
-                      onClick={() => change(item, item.quantity + 1)}
-                      className="flex size-9 items-center justify-center"
-                      aria-label="Tăng"
-                    >
-                      <Plus className="size-3.5" />
-                    </button>
+                  <div className="mt-3 flex items-center justify-between gap-4">
+                    <div className="flex h-10 items-center rounded-full border border-border bg-card">
+                      <button
+                        type="button"
+                        disabled={busyId === item.id || item.quantity <= 1 || status === 'discontinued' || status === 'out_of_stock'}
+                        onClick={() => void change(item, item.quantity - 1)}
+                        className="flex size-9 items-center justify-center disabled:opacity-40"
+                        aria-label="Giảm"
+                      >
+                        <Minus className="size-3.5" />
+                      </button>
+                      <span className="w-7 text-center text-sm">
+                        {item.quantity}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busyId === item.id || status === 'discontinued' || status === 'out_of_stock' || (availableQty > 0 && item.quantity >= availableQty)}
+                        onClick={() => void change(item, item.quantity + 1)}
+                        className="flex size-9 items-center justify-center disabled:opacity-40"
+                        aria-label="Tăng"
+                      >
+                        <Plus className="size-3.5" />
+                      </button>
+                    </div>
+                    <strong>{formatVnd(item.lineTotalCents)}</strong>
                   </div>
-                  <strong>{formatVnd(item.lineTotalCents)}</strong>
                 </div>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
         <Button
           nativeButton={false}
@@ -379,13 +555,23 @@ export function CartClient() {
           <span>Tổng cộng</span>
           <span>{formatVnd(cart.grandTotalCents)}</span>
         </div>
-        <Button
-          nativeButton={false}
-          className="h-12 w-full rounded-full text-base"
-          render={<Link href="/thanh-toan" />}
-        >
-          Tiến hành thanh toán
-        </Button>
+        {canCheckout ? (
+          <Button
+            nativeButton={false}
+            className="h-12 w-full rounded-full text-base"
+            render={<Link href="/thanh-toan" />}
+          >
+            Tiến hành thanh toán
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            disabled
+            className="h-12 w-full rounded-full text-base"
+          >
+            Cần xử lý mục lỗi trước khi đặt
+          </Button>
+        )}
         <p className="mt-4 text-center text-xs leading-5 text-muted-foreground">
           Thuế đã bao gồm. Phí giao hàng được tính theo địa chỉ nhận hàng.
         </p>

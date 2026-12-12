@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { PageHeader } from '@/components/admin/page-header';
 import { requireManagementRole } from '@/lib/admin-auth';
-import { BackendLogs } from './backend-logs';
+import { LogsWorkspace } from './logs-workspace';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,9 +10,12 @@ export default async function BackendLogsPage() {
   if (!user.roles.includes('admin')) redirect('/admin');
   return (
     <>
-      <PageHeader eyebrow="Vận hành" title="Nhật ký backend"
-        description="Theo dõi yêu cầu, cảnh báo và lỗi của hệ thống. Nhật ký mới nhất hiển thị trước." />
-      <BackendLogs />
+      <PageHeader
+        eyebrow="Vận hành & Kiểm toán"
+        title="Nhật ký hệ thống & Thông báo"
+        description="Theo dõi log backend, lịch sử thay đổi kiểm toán (audit logs) và trạng thái gửi email giao dịch."
+      />
+      <LogsWorkspace />
     </>
   );
 }

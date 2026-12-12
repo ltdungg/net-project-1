@@ -5,6 +5,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.Map;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
@@ -40,6 +43,19 @@ public class AdminCustomerController {
         @RequestParam(defaultValue = "0") int offset
     ) {
         return ApiEnvelope.ok(customers.list(search, status, segment, limit, offset));
+    }
+
+    @GetMapping(value = "/export", produces = "text/csv;charset=UTF-8")
+    @PreAuthorize("hasAnyRole('STAFF','MANAGER','ADMIN')")
+    ResponseEntity<byte[]> exportCsv(
+        @RequestParam(required = false) @Size(max = 120) String search,
+        @RequestParam(required = false) @Size(max = 16) String status,
+        @RequestParam(required = false) @Size(max = 24) String segment
+    ) {
+        return ResponseEntity.ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=net-customers.csv")
+            .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+            .body(customers.exportCsv(search, status, segment));
     }
 
     @GetMapping("/segments")

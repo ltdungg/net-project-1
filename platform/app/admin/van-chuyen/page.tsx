@@ -3,6 +3,7 @@ import {
   ArrowRight,
   CircleAlert,
   Clock3,
+  Download,
   PackageCheck,
   Search,
   Truck,
@@ -51,6 +52,8 @@ export default async function FulfillmentPage({
     ? statusValue
     : '';
   const carrier = scalar(params.carrier)?.trim() ?? '';
+  const from = scalar(params.from)?.trim() ?? '';
+  const to = scalar(params.to)?.trim() ?? '';
   const page = Math.max(1, Number(scalar(params.page) ?? 1) || 1);
   const limit = 25;
   const offset = (page - 1) * limit;
@@ -58,6 +61,8 @@ export default async function FulfillmentPage({
     search,
     status,
     carrier,
+    from,
+    to,
     limit,
     offset,
   });
@@ -98,15 +103,34 @@ export default async function FulfillmentPage({
     if (search) query.set('search', search);
     if (status) query.set('status', status);
     if (carrier) query.set('carrier', carrier);
+    if (from) query.set('from', from);
+    if (to) query.set('to', to);
     query.set('page', String(target));
     return `/admin/van-chuyen?${query}`;
   };
+
+  const exportParams = new URLSearchParams();
+  if (search) exportParams.set('search', search);
+  if (status) exportParams.set('status', status);
+  if (carrier) exportParams.set('carrier', carrier);
+  if (from) exportParams.set('from', from);
+  if (to) exportParams.set('to', to);
+  const exportHref = `/api/commerce/admin/fulfillments/export${exportParams.toString() ? `?${exportParams}` : ''}`;
 
   return (
     <>
       <PageHeader
         title="Quản lý vận chuyển"
         description="Mỗi đơn tự sinh phiếu giao theo kho; theo dõi bàn giao, giao hàng và ngoại lệ trên một luồng nghiệp vụ."
+        action={
+          <Button
+            nativeButton={false}
+            variant="outline"
+            render={<Link href={exportHref} />}
+          >
+            <Download /> Xuất CSV ({data.total})
+          </Button>
+        }
       />
 
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -139,7 +163,7 @@ export default async function FulfillmentPage({
           <Badge variant="outline">Tồn kho trừ khi bàn giao</Badge>
         </div>
 
-        <form className="grid gap-3 lg:grid-cols-[minmax(260px,1fr)_210px_180px_auto]">
+        <form className="grid gap-3 lg:grid-cols-[minmax(220px,1fr)_180px_150px_150px_150px_auto]">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -166,6 +190,20 @@ export default async function FulfillmentPage({
             name="carrier"
             defaultValue={carrier}
             placeholder="Đơn vị vận chuyển"
+            className="h-10"
+          />
+          <Input
+            name="from"
+            type="date"
+            defaultValue={from}
+            aria-label="Từ ngày"
+            className="h-10"
+          />
+          <Input
+            name="to"
+            type="date"
+            defaultValue={to}
+            aria-label="Đến ngày"
             className="h-10"
           />
           <Button type="submit" size="lg">

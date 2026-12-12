@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -18,6 +20,7 @@ import vn.netfashion.commerce.common.Maps;
 import vn.netfashion.commerce.config.AppProperties;
 import vn.netfashion.commerce.auth.AuthPrincipal;
 import vn.netfashion.commerce.auth.JwtService;
+import vn.netfashion.commerce.promotion.PromotionService;
 
 @Service
 public class PaymentService {
@@ -33,12 +36,25 @@ public class PaymentService {
     private final ObjectMapper objectMapper;
     private final AppProperties properties;
     private final JwtService jwtService;
+    private final ObjectProvider<PromotionService> promotionProvider;
 
     public PaymentService(JdbcClient jdbc, ObjectMapper objectMapper, AppProperties properties, JwtService jwtService) {
+        this(jdbc, objectMapper, properties, jwtService, null);
+    }
+
+    @Autowired
+    public PaymentService(
+        JdbcClient jdbc,
+        ObjectMapper objectMapper,
+        AppProperties properties,
+        JwtService jwtService,
+        ObjectProvider<PromotionService> promotionProvider
+    ) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.properties = properties;
         this.jwtService = jwtService;
+        this.promotionProvider = promotionProvider;
     }
 
     @Transactional
@@ -84,13 +100,16 @@ public class PaymentService {
             decision.targetOrderPaymentStatus(),
             now
         );
-        if ("succeeded".equals(outcome) && "pending_payment".equals(payment.orderStatus())) {
-            appendConfirmationHistory(
-                payment,
-                "Thanh toán giả lập thành công",
-                Maps.of("provider", PROVIDER, "paymentId", payment.id()),
-                now
-            );
+        if ("succeeded".equals(outcome)) {
+            markPromotionCommitted(payment.orderId());
+            if ("pending_payment".equals(payment.orderStatus())) {
+                appendConfirmationHistory(
+                    payment,
+                    "Thanh toán giả lập thành công",
+                    Maps.of("provider", PROVIDER, "paymentId", payment.id()),
+                    now
+                );
+            }
         }
         appendOutbox(
             payment.orderId(),
@@ -182,18 +201,20 @@ public class PaymentService {
             decision.targetOrderPaymentStatus(),
             now
         );
-        if ("payment.succeeded".equals(event.type())
-            && "pending_payment".equals(payment.orderStatus())) {
-            appendConfirmationHistory(
-                payment,
-                "Thanh toán webhook thành công",
-                Maps.of(
-                    "provider", PROVIDER,
-                    "providerEventId", event.id(),
-                    "paymentId", payment.id()
-                ),
-                now
-            );
+        if ("payment.succeeded".equals(event.type())) {
+            markPromotionCommitted(payment.orderId());
+            if ("pending_payment".equals(payment.orderStatus())) {
+                appendConfirmationHistory(
+                    payment,
+                    "Thanh toán webhook thành công",
+                    Maps.of(
+                        "provider", PROVIDER,
+                        "providerEventId", event.id(),
+                        "paymentId", payment.id()
+                    ),
+                    now
+                );
+            }
         }
         appendOutbox(
             payment.orderId(),
@@ -210,6 +231,11 @@ public class PaymentService {
         );
 
         return Maps.of("received", true, "duplicate", false);
+    }
+
+    private void markPromotionCommitted(String orderId) {
+        PromotionService promo = promotionProvider == null ? null : promotionProvider.getIfAvailable();
+        if (promo != null) promo.markCommitted(orderId);
     }
 
     private ApiException invalidMockConfirmation(String reason) {

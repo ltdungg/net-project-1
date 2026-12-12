@@ -10,6 +10,13 @@ import {
 } from 'lucide-react';
 
 import { OrderStatusControl } from '@/app/admin/don-hang/[id]/order-status-control';
+import {
+  OrderOperationsPanel,
+  type AdminCancelRequestView,
+  type AdminCodCollectionView,
+  type AdminRefundView,
+  type AdminReturnView,
+} from '@/app/admin/don-hang/[id]/order-operations-panel';
 import { StatusBadge } from '@/components/admin/status-badge';
 import { Button } from '@/components/ui/button';
 import { formatVnd } from '@/lib/catalog-data';
@@ -37,6 +44,10 @@ type OrderDetail = {
   history: HistoryRow[];
   reservations: ReservationView[];
   fulfillments: FulfillmentView[];
+  cancelRequests?: AdminCancelRequestView[];
+  returns?: AdminReturnView[];
+  refunds?: AdminRefundView[];
+  codCollections?: AdminCodCollectionView[];
 };
 
 type FulfillmentView = {
@@ -255,6 +266,15 @@ export default async function AdminOrderDetailPage({
               ))}
             </div>
           </section>
+          <OrderOperationsPanel
+            orderId={order.id}
+            paymentStatus={order.paymentStatus}
+            grandTotalCents={order.grandTotalCents}
+            cancelRequests={order.cancelRequests ?? []}
+            returns={order.returns ?? []}
+            refunds={order.refunds ?? []}
+            codCollections={order.codCollections ?? []}
+          />
         </div>
         <aside className="space-y-5">
           <section className="rounded-2xl bg-card p-6 shadow-sm">

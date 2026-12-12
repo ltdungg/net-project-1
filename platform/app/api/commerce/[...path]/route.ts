@@ -160,6 +160,7 @@ function hasTrustedBrowserOrigin(request: Request) {
 
 function requiresMemberCookie(path: string, method: string) {
   if (method === 'GET' && /^orders\/[^/]+\/guest$/.test(path)) return false;
+  if (method === 'GET' && /^orders\/[^/]+\/(return-eligibility|returns)$/.test(path)) return false;
   return (
     path === 'auth/me' ||
     path.startsWith('account/') ||

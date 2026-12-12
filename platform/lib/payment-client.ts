@@ -42,7 +42,10 @@ export function paymentStatusLabel(status: string) {
         paid: 'Đã thanh toán',
         failed: 'Thanh toán thất bại',
         refunded: 'Đã hoàn tiền',
-        cod_pending: 'Thanh toán khi nhận hàng',
+        partially_refunded: 'Đã hoàn tiền một phần',
+        refund_pending: 'Đang chờ hoàn tiền',
+        cod_pending: 'COD chờ thu khi giao',
+        cod_collected: 'ĐVVC đã thu hộ COD',
         cancelled: 'Đã hủy',
       } as Record<string, string>
     )[status] ?? status

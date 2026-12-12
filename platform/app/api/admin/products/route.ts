@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 
 import { fail, ok, validationFail } from '@/lib/api-response';
 import { getActor, hasPermission } from '@/lib/authz';
-import { listCatalogProductsFromDb } from '@/lib/catalog-repository';
+import { listCatalogProductsResult } from '@/lib/catalog-repository';
 import { productMutationSchema } from '@/lib/validation';
 
 export async function GET() {
@@ -14,8 +14,9 @@ export async function GET() {
       401,
     );
   }
-  const items = await listCatalogProductsFromDb({ includeDrafts: true });
-  return ok({ items, total: items.length });
+  const result = await listCatalogProductsResult({ includeDrafts: true });
+  if (!result.ok) return fail('CATALOG_UNAVAILABLE', result.error, 503);
+  return ok({ items: result.data, total: result.data.length });
 }
 
 export async function POST(request: Request) {

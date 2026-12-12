@@ -9,11 +9,45 @@ export function StatusBadge({
   status: string;
   label?: string;
 }) {
-  const tone = ['delivered', 'paid', 'active', 'fulfilled'].includes(status)
+  const tone = [
+    'delivered',
+    'paid',
+    'active',
+    'fulfilled',
+    'received',
+    'resolved',
+    'succeeded',
+    'approved',
+  ].includes(status)
     ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-    : ['cancelled', 'returned', 'failed', 'disabled'].includes(status)
+    : [
+          'cancelled',
+          'returned',
+          'failed',
+          'disabled',
+          'ended',
+          'discontinued',
+          'rejected',
+          'refunded',
+        ].includes(status)
       ? 'bg-red-50 text-red-700 ring-red-200'
-      : ['pending_payment', 'pending', 'scheduled', 'ready_to_ship'].includes(status)
+      : [
+            'pending_payment',
+            'pending',
+            'scheduled',
+            'ready_to_ship',
+            'paused',
+            'draft',
+            'requested',
+            'refund_pending',
+            'partially_delivered',
+            'partially_returned',
+            'partially_refunded',
+            'cod_collected',
+            'in_transit',
+            'received_with_discrepancy',
+            'open',
+          ].includes(status)
         ? 'bg-amber-50 text-amber-700 ring-amber-200'
         : 'bg-sky-50 text-sky-700 ring-sky-200';
   return (

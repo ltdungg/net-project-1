@@ -134,15 +134,25 @@ export default async function FulfillmentDetailPage({
                     <p className="mt-1 font-mono text-xs text-muted-foreground">
                       {item.sku} · {item.variantName}
                     </p>
-                    <Badge variant="outline" className="mt-2">
-                      Reservation: {item.reservationStatus || 'legacy'}
-                    </Badge>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <Badge variant="outline">
+                        Reservation: {item.reservationStatus || 'legacy'}
+                      </Badge>
+                      {item.itemStatus ? (
+                        <Badge variant="secondary">{item.itemStatus}</Badge>
+                      ) : null}
+                    </div>
                   </div>
                   <div className="shrink-0 text-right">
                     <strong>× {item.quantity}</strong>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {formatVnd(item.totalCents)}
                     </p>
+                    {(item.deliveredQuantity || item.returnedQuantity) ? (
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Giao {item.deliveredQuantity ?? 0} · Hoàn {item.returnedQuantity ?? 0}
+                      </p>
+                    ) : null}
                   </div>
                 </article>
               ))}
@@ -180,8 +190,10 @@ export default async function FulfillmentDetailPage({
               <strong>Đối soát vận hành</strong>
             </div>
             <p className="mt-2 text-sm text-muted-foreground">
-              Giá trị đơn {formatVnd(shipment.grandTotalCents)} · chi phí giao nội bộ{' '}
-              {formatVnd(shipment.shippingCostCents)} · cập nhật{' '}
+              Giá trị kiện {formatVnd(shipment.parcelNetValueCents ?? shipment.grandTotalCents)} · COD thu hộ{' '}
+              {formatVnd(shipment.codAmountCents ?? 0)} · chi phí giao nội bộ{' '}
+              {formatVnd(shipment.shippingCostCents)} · bên chịu phí phát sinh:{' '}
+              <strong>{shipment.feePayer ?? 'store'}</strong> · cập nhật{' '}
               {dateTime(shipment.updatedAt)}.
             </p>
           </section>

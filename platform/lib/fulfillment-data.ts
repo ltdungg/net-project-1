@@ -10,6 +10,8 @@ export async function getFulfillments(options: {
   search?: string;
   status?: string;
   carrier?: string;
+  from?: string;
+  to?: string;
   limit?: number;
   offset?: number;
 } = {}) {
@@ -17,6 +19,8 @@ export async function getFulfillments(options: {
   if (options.search) query.set('search', options.search);
   if (options.status) query.set('status', options.status);
   if (options.carrier) query.set('carrier', options.carrier);
+  if (options.from) query.set('from', options.from);
+  if (options.to) query.set('to', options.to);
   query.set('limit', String(Math.min(100, Math.max(1, options.limit ?? 25))));
   query.set('offset', String(Math.max(0, options.offset ?? 0)));
   return commerceServerRequest<FulfillmentPage>(

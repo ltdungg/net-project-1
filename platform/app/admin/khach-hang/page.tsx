@@ -2,6 +2,7 @@ import Link from 'next/link';
 import {
   ArrowRight,
   Crown,
+  Download,
   Search,
   ShieldAlert,
   UserRoundPlus,
@@ -120,6 +121,23 @@ export default async function CustomersPage({
       <PageHeader
         title="Khách hàng & phân khúc"
         description={`Phân nhóm tự động theo hành vi mua hàng · bộ quy tắc ${dashboard.ruleVersion}.`}
+        action={
+          <Button
+            nativeButton={false}
+            variant="outline"
+            render={
+              <Link
+                href={`/api/commerce/admin/customers/export?${new URLSearchParams({
+                  ...(search ? { search } : {}),
+                  ...(status ? { status } : {}),
+                  ...(segment ? { segment } : {}),
+                })}`}
+              />
+            }
+          >
+            <Download /> Xuất CSV ({directory.total})
+          </Button>
+        }
       />
 
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

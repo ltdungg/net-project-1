@@ -39,6 +39,10 @@ public class JwtService {
         claims.put("email", principal.email());
         claims.put("name", principal.fullName());
         claims.put("roles", principal.roles());
+        claims.put("ver", principal.tokenVersion());
+        if (!principal.permissions().isEmpty()) {
+            claims.put("perms", principal.permissions());
+        }
         claims.put("iat", now.getEpochSecond());
         claims.put("exp", now.plus(properties.accessTokenTtl()).getEpochSecond());
         claims.put("iss", "net-commerce-api");
@@ -59,11 +63,16 @@ public class JwtService {
             if (claims.get("sub") == null || claims.get("email") == null) return null;
             @SuppressWarnings("unchecked")
             List<String> roles = (List<String>) claims.getOrDefault("roles", List.of("customer"));
+            @SuppressWarnings("unchecked")
+            List<String> perms = (List<String>) claims.getOrDefault("perms", List.of());
+            int ver = claims.get("ver") instanceof Number n ? n.intValue() : 1;
             return new AuthPrincipal(
                 String.valueOf(claims.get("sub")),
                 String.valueOf(claims.get("email")),
                 String.valueOf(claims.getOrDefault("name", claims.get("email"))),
-                Set.copyOf(roles)
+                Set.copyOf(roles),
+                ver,
+                Set.copyOf(perms)
             );
         } catch (Exception ignored) {
             return null;

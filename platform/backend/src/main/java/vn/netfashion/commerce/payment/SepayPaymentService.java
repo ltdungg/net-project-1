@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -17,6 +19,7 @@ import vn.netfashion.commerce.auth.AuthPrincipal;
 import vn.netfashion.commerce.auth.JwtService;
 import vn.netfashion.commerce.common.ApiException;
 import vn.netfashion.commerce.common.Maps;
+import vn.netfashion.commerce.promotion.PromotionService;
 
 @Service
 public class SepayPaymentService {
@@ -25,9 +28,24 @@ public class SepayPaymentService {
     private final JwtService jwt;
     private final ObjectMapper mapper;
     private final TransactionTemplate transactions;
+    private final ObjectProvider<PromotionService> promotionProvider;
+
     public SepayPaymentService(JdbcClient jdbc, SepaySandboxClient client, JwtService jwt, ObjectMapper mapper, PlatformTransactionManager manager) {
+        this(jdbc, client, jwt, mapper, manager, null);
+    }
+
+    @Autowired
+    public SepayPaymentService(
+        JdbcClient jdbc,
+        SepaySandboxClient client,
+        JwtService jwt,
+        ObjectMapper mapper,
+        PlatformTransactionManager manager,
+        ObjectProvider<PromotionService> promotionProvider
+    ) {
         this.jdbc = jdbc; this.client = client; this.jwt = jwt; this.mapper = mapper;
         this.transactions = new TransactionTemplate(manager);
+        this.promotionProvider = promotionProvider;
     }
 
     public Map<String, Object> session(String orderId, String guestToken, AuthPrincipal actor) {
@@ -81,6 +99,8 @@ public class SepayPaymentService {
             .params(Map.of("event", transactionId, "id", payment.id())).update();
         jdbc.sql("update customer_orders set status='confirmed',payment_status='paid',updated_at=now() where id=:id")
             .param("id", orderId).update();
+        PromotionService promo = promotionProvider == null ? null : promotionProvider.getIfAvailable();
+        if (promo != null) promo.markCommitted(orderId);
         jdbc.sql("""
             insert into order_status_history(id,order_id,from_status,to_status,reason,metadata_json)
             values(:id,:order,'pending_payment','confirmed','Đã đối soát giao dịch SePay Sandbox',cast(:payload as jsonb))
