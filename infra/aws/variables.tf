@@ -45,3 +45,32 @@ variable "key_pair_name" {
   }
 }
 
+variable "enable_cloudfront" {
+  description = "Create an AWS CloudFront HTTPS distribution (*.cloudfront.net) when domain_name is empty."
+  type        = bool
+  default     = true
+}
+
+variable "domain_name" {
+  description = "Optional custom domain name (e.g. shop.example.com). Leave empty to use the AWS CloudFront domain."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.domain_name == "" || can(regex("^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+[a-zA-Z]{2,}$", var.domain_name))
+    error_message = "Set an empty string or a valid domain name without protocol, port, or path."
+  }
+}
+
+variable "route53_zone_id" {
+  description = "Existing Route 53 Hosted Zone ID for domain_name (optional)."
+  type        = string
+  default     = ""
+}
+
+variable "create_route53_zone" {
+  description = "Create a Route 53 public hosted zone when domain_name is set and route53_zone_id is empty."
+  type        = bool
+  default     = false
+}
+

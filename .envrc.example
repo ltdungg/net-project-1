@@ -27,10 +27,14 @@ export PAYMENT_WEBHOOK_SECRET="CHANGE_ME"
 export ADMIN_EMAILS="your-email@example.com"
 export MANAGER_EMAILS=""
 
-# Để trống: HTTP qua IP, APP_ENV=local, phục vụ demo.
-# Có tên miền: ví dụ shop.example.com, tự dùng HTTPS và APP_ENV=production.
-# Trỏ bản ghi DNS A về Elastic IP trước khi deploy ứng dụng với tên miền.
+# Mặc định bật CloudFront để có tên miền HTTPS miễn phí (*.cloudfront.net) dùng hạ tầng AWS.
+# Để dùng HTTP qua IP (APP_ENV=local, phục vụ demo): đặt TF_VAR_enable_cloudfront=false và để trống DOMAIN.
+# Nếu có tên miền riêng: điền DOMAIN (ví dụ shop.example.com) và tùy chọn Route 53 bên dưới.
 export DOMAIN=""
+export TF_VAR_enable_cloudfront=true
+export TF_VAR_domain_name="$DOMAIN"
+export TF_VAR_route53_zone_id=""
+export TF_VAR_create_route53_zone=false
 
 # Tùy chọn: để trống thì ứng dụng dùng bộ gợi ý có sẵn.
 export GEMINI_API_KEY=""

@@ -46,6 +46,7 @@ if [[ "${1:-}" != --app-only ]]; then
 fi
 PUBLIC_IP=$(terraform -chdir="$INFRA" output -raw public_ip)
 [[ "$PUBLIC_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Chưa có public_ip; hãy tạo hạ tầng trước."
+CLOUDFRONT_DOMAIN=$(terraform -chdir="$INFRA" output -raw cloudfront_domain 2>/dev/null || true)
 
 APP_ENV=local
 PUBLIC_ORIGIN="http://$PUBLIC_IP"
@@ -55,6 +56,11 @@ if [[ -n "$DOMAIN" ]]; then
   PUBLIC_ORIGIN="https://$DOMAIN"
   SITE_ADDRESS="$DOMAIN"
   printf 'HTTPS: bản ghi DNS A của %s cần trỏ về %s.\n' "$DOMAIN" "$PUBLIC_IP"
+elif [[ -n "$CLOUDFRONT_DOMAIN" ]]; then
+  APP_ENV=production
+  PUBLIC_ORIGIN="https://$CLOUDFRONT_DOMAIN"
+  SITE_ADDRESS=":80"
+  printf 'HTTPS CloudFront: %s -> http://%s\n' "$PUBLIC_ORIGIN" "$PUBLIC_IP"
 fi
 
 SSH=(ssh -i "$SSH_PRIVATE_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "ubuntu@$PUBLIC_IP")
@@ -123,6 +129,6 @@ printf 'Build và khởi động ứng dụng trên EC2...\n'
 "${SSH[@]}" "bash '$RELEASE/deploy-app.sh'" </dev/null
 
 printf 'Kiểm tra %s/api/health...\n' "$PUBLIC_ORIGIN"
-curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors \
+curl --fail --silent --show-error --retry 18 --retry-delay 10 --retry-all-errors \
   --connect-timeout 10 --max-time 20 "$PUBLIC_ORIGIN/api/health"
 printf '\nĐã triển khai: %s\n' "$PUBLIC_ORIGIN"

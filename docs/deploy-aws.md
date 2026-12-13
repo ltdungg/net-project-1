@@ -1,7 +1,9 @@
 # Deploy NÉT lên AWS bằng một EC2
 
 Terraform tạo **1 EC2 Ubuntu 24.04**, ổ đĩa gp3 40 GiB, một Elastic IP cố
-định và mạng VPC riêng. Docker Compose chạy Caddy, frontend, API Java,
+định, mạng VPC riêng và mặc định tạo **AWS CloudFront** (`*.cloudfront.net`)
+để có tên miền HTTPS miễn phí dùng luôn hạ tầng AWS (có thể tắt hoặc gắn
+Route 53 cho tên miền riêng). Docker Compose chạy Caddy, frontend, API Java,
 PostgreSQL và Redis trên máy đó. Không cần ECR, RDS, load balancer hay GitHub
 public; script gửi mã nguồn từ máy bạn qua SSH rồi build trên EC2.
 
@@ -65,7 +67,10 @@ Mở `.envrc` và sửa:
 | `JWT_SECRET` | Khóa ký đăng nhập riêng |
 | `PAYMENT_WEBHOOK_SECRET` | Khóa webhook riêng |
 | `ADMIN_EMAILS` | Email bạn sẽ dùng để đăng ký tài khoản quản trị |
-| `DOMAIN` | Để trống để chạy qua IP; điền tên miền nếu dùng HTTPS |
+| `DOMAIN` | Để trống để dùng CloudFront HTTPS (`*.cloudfront.net`) hoặc IP; điền tên miền riêng nếu dùng Route 53/DNS ngoài |
+| `TF_VAR_enable_cloudfront` | `true` (mặc định) để tạo tên miền HTTPS `*.cloudfront.net`; đặt `false` nếu chỉ chạy HTTP qua IP để seed demo |
+| `TF_VAR_route53_zone_id` | (Tùy chọn) Hosted Zone ID có sẵn trên Route 53 nếu muốn Terraform tạo bản ghi `A` cho `DOMAIN` |
+| `TF_VAR_create_route53_zone` | (Tùy chọn) Đặt `true` để Terraform tự tạo Route 53 Hosted Zone và bản ghi `A` khi có `DOMAIN` |
 
 Trong workspace hiện tại, ba secret ứng dụng đã được sinh và điền vào `.envrc`.
 Email quản trị dùng `demo.admin@example.test`, giống tài khoản demo local.
@@ -124,9 +129,30 @@ HTTP ở chế độ này. Đây là bản demo: có token xác minh email phụ
 và chức năng thanh toán giả lập. `LOCAL_AUTH_BYPASS` luôn tắt. Dùng dữ liệu thử
 cho chế độ này. Frontend giữ runtime Wrangler local hiện có của dự án.
 
-## 4. HTTPS nếu có tên miền
+## 4. Tên miền AWS CloudFront & Route 53 (HTTPS)
 
-1. Deploy bằng IP theo bước trên, hoặc chỉ tạo hạ tầng bằng các lệnh sau:
+### Phương án mặc định: Tên miền HTTPS miễn phí của AWS CloudFront (`*.cloudfront.net`)
+
+Khi `TF_VAR_enable_cloudfront=true` (mặc định) và `DOMAIN=""`:
+
+1. Terraform tạo CloudFront distribution trỏ HTTP về EC2 Elastic IP và cấp sẵn
+   chứng chỉ HTTPS cho tên miền `https://<id>.cloudfront.net`.
+2. Script deploy tự lấy output `cloudfront_domain`, đặt `APP_ENV=production`,
+   `PUBLIC_ORIGIN="https://<id>.cloudfront.net"` và `SITE_ADDRESS=":80"` cho Caddy.
+3. Xem URL đang chạy bằng:
+
+   ```bash
+   terraform -chdir=infra/aws output -raw site_url
+   ```
+
+> Lưu ý: Với `APP_ENV=production`, bước deploy bỏ qua seed demo (`seed-demo.mjs`).
+> Nếu cần nạp dữ liệu demo ban đầu trên EC2 mới, đặt `TF_VAR_enable_cloudfront=false`
+> ở lần deploy đầu để chạy qua `http://<ELASTIC_IP>` (`APP_ENV=local`), rồi bật lại
+> `TF_VAR_enable_cloudfront=true` và chạy `bash scripts/deploy-aws.sh`.
+
+### Phương án tên miền riêng (Route 53 hoặc DNS ngoài)
+
+1. Deploy hạ tầng trước hoặc chạy các lệnh sau để lấy IP (hoặc bật Route 53):
 
    ```bash
    source .envrc
@@ -135,12 +161,17 @@ cho chế độ này. Frontend giữ runtime Wrangler local hiện có của d�
    terraform -chdir=infra/aws output -raw public_ip
    ```
 
-2. Tạo bản ghi DNS **A**, ví dụ `shop.example.com`, trỏ về Elastic IP. Đợi DNS
-   cập nhật. Không để bản ghi AAAA trỏ sang máy khác.
-3. Đặt `DOMAIN="shop.example.com"` trong `.envrc`, rồi chạy:
+2. Đặt `DOMAIN="shop.example.com"` và `TF_VAR_domain_name="$DOMAIN"` trong `.envrc`.
+   - Nếu dùng Route 53 đã có hosted zone: điền `TF_VAR_route53_zone_id="<ZONE_ID>"`.
+   - Nếu muốn Terraform tạo mới Route 53 hosted zone + bản ghi `A`: đặt
+     `TF_VAR_create_route53_zone=true`, chạy `terraform -chdir=infra/aws apply`, rồi
+     cập nhật `route53_name_servers` tại nhà đăng ký tên miền.
+   - Nếu dùng DNS ngoài: tạo bản ghi DNS **A** trỏ `DOMAIN` về Elastic IP (không để
+     bản ghi AAAA trỏ sang máy khác).
+3. Chạy lại deploy ứng dụng:
 
    ```bash
-   bash scripts/deploy-aws.sh --app-only
+   bash scripts/deploy-aws.sh
    ```
 
 Caddy tự cấp/gia hạn chứng chỉ và chuyển HTTP sang HTTPS khi DNS trỏ đúng, các

@@ -141,3 +141,80 @@ resource "aws_eip" "app" {
   instance   = aws_instance.app.id
   depends_on = [aws_internet_gateway.app]
 }
+
+locals {
+  use_cloudfront       = var.enable_cloudfront && var.domain_name == ""
+  create_route53_zone  = var.create_route53_zone && var.domain_name != "" && var.route53_zone_id == ""
+  manage_route53_entry = var.domain_name != "" && (var.route53_zone_id != "" || var.create_route53_zone)
+}
+
+data "aws_cloudfront_cache_policy" "caching_disabled" {
+  count = local.use_cloudfront ? 1 : 0
+  name  = "Managed-CachingDisabled"
+}
+
+data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
+  count = local.use_cloudfront ? 1 : 0
+  name  = "Managed-AllViewerExceptHostHeader"
+}
+
+resource "aws_cloudfront_distribution" "app" {
+  count               = local.use_cloudfront ? 1 : 0
+  enabled             = true
+  is_ipv6_enabled     = true
+  comment             = "${var.project_name} HTTPS domain"
+  price_class         = "PriceClass_200"
+  wait_for_deployment = true
+
+  origin {
+    domain_name = aws_eip.app.public_dns
+    origin_id   = "${var.project_name}-ec2"
+
+    custom_origin_config {
+      http_port                = 80
+      https_port               = 443
+      origin_protocol_policy   = "http-only"
+      origin_ssl_protocols     = ["TLSv1.2"]
+      origin_read_timeout      = 60
+      origin_keepalive_timeout = 60
+    }
+  }
+
+  default_cache_behavior {
+    target_origin_id         = "${var.project_name}-ec2"
+    viewer_protocol_policy   = "redirect-to-https"
+    allowed_methods          = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
+    cached_methods           = ["GET", "HEAD"]
+    compress                 = true
+    cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled[0].id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host[0].id
+  }
+
+  restrictions {
+    geo_restriction {
+      restriction_type = "none"
+    }
+  }
+
+  viewer_certificate {
+    cloudfront_default_certificate = true
+  }
+
+  tags = { Name = var.project_name }
+}
+
+resource "aws_route53_zone" "app" {
+  count = local.create_route53_zone ? 1 : 0
+  name  = var.domain_name
+  tags  = { Name = var.project_name }
+}
+
+resource "aws_route53_record" "app" {
+  count           = local.manage_route53_entry ? 1 : 0
+  zone_id         = local.create_route53_zone ? aws_route53_zone.app[0].zone_id : var.route53_zone_id
+  name            = var.domain_name
+  type            = "A"
+  ttl             = 300
+  records         = [aws_eip.app.public_ip]
+  allow_overwrite = true
+}
